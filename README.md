@@ -44,7 +44,7 @@
 - **Social Analyst** — Thu thập và phân tích tâm lý từ diễn đàn F247 và Google News theo mã.
 - **News Analyst** — Tổng hợp tin tức doanh nghiệp (CafeF, dự phòng vnstock) và vĩ mô (Vietstock RSS, OpenAI web search).
 - **Fundamentals Analyst** — Bảng cân đối kế toán, kết quả kinh doanh, lưu chuyển tiền tệ, chỉ số định giá (P/E, P/B, ROE, ...) từ yfinance, dự phòng vnstock.
-- **Alpha Analyst** — Tín hiệu định lượng từ alpha library, báo cáo IC, Sharpe, Return.
+- **Alpha Analyst** — Thứ hạng của mã theo các alpha đạt chuẩn, tính tới đúng ngày phân tích.
 
 ### Debate & Decision
 - Vòng tranh luận Bull vs Bear Researcher (có thể cấu hình 1–5 vòng).
@@ -53,8 +53,9 @@
 
 ### Alpha-GPT
 - Tự động sinh trading hypothesis và công thức alpha factor bằng LLM.
-- Tối ưu formula qua Genetic Programming (crossover, mutation).
-- Backtesting cross-sectional IC, Sharpe, annualized return trên universe.
+- Tinh chỉnh công thức bằng Genetic Programming, chỉ chấm trên phần train.
+- Backtest danh mục chỉ mua trên 150 mã thanh khoản nhất, sau phí, so với rổ chia đều.
+- Kiểm tra đơn vị của công thức để không nhìn trước tương lai qua giá đã điều chỉnh.
 - RAG từ thư viện alpha (pgvector + sentence-transformers) để tái sử dụng kinh nghiệm.
 - Cập nhật giá và tín hiệu mỗi ngày một lần, sau `ALPHAGPT_DAILY_START_HOUR` giờ, khi mở app hoặc khi bắt đầu một phân tích.
 
@@ -123,10 +124,10 @@ hypothesis_generator (LLM + RAG từ pgvector)
 alpha_generator (LLM sinh formula seeds)
   │
   ▼
-gp_enhancement (Genetic Programming tối ưu IC)
+gp_enhancement (Genetic Programming, IR sau phí trên train)
   │
   ▼
-backtest (cross-sectional IC / Sharpe / Return)
+backtest (chấm trên validation, ghép alpha, kiểm tra cuối trên test)
   │
   ▼
 analyst (LLM review, xác định alpha yếu)
@@ -172,7 +173,7 @@ persist (PostgreSQL)
     ├── database/                   # Kết nối, migrations/*.sql, repositories/ (mọi câu SQL)
     ├── api/                        # FastAPI: main, routes/, schemas
     ├── web/                        # templates/ và static/
-    ├── cli/                        # run_alpha, import_data
+    ├── cli/                        # run_alpha, import_data, backfill_prices
     └── core/                       # Cấu hình, công thức chỉ báo kỹ thuật
 ```
 
@@ -226,6 +227,7 @@ Lệnh này tạo `.venv` và cài thư viện nếu chưa có, bật PostgreSQL
 | `make db` | Chỉ bật database |
 | `make stop` | Dừng database |
 | `make import` | Nạp dữ liệu từ `data/` vào database |
+| `make backfill` | Nạp thêm lịch sử giá từ 2011 (Yahoo), cần cho Alpha-GPT |
 | `make alpha` | Chạy Alpha-GPT (`IDEA="..." ITERATIONS=5`) |
 | `make test` | Chạy test |
 | `make backup` | Sao lưu database vào `data/backups/` |
@@ -277,10 +279,24 @@ Sau `make run`, truy cập `http://localhost:8000` (đổi cổng bằng `APP_PO
 
 ```bash
 make alpha                                  # LLM tự sinh idea
-make alpha IDEA="RSI phân kỳ với giá trong xu hướng ngắn hạn" ITERATIONS=5
+make alpha IDEA="Mua cổ phiếu gần đỉnh một năm và mạnh hơn cả ngành" ITERATIONS=5
 ```
 
-Kết quả được lưu vào các bảng `alpha_hypotheses`, `alpha_candidates` và `alpha_library`.
+Kết quả được lưu vào các bảng `alpha_hypotheses`, `alpha_candidates` và `alpha_library`. Nên chạy `make backfill` một lần trước đó: Alpha-GPT cần ít nhất khoảng 5 năm giá để chia train/validation/test.
+
+**Cách chấm một alpha**
+
+1. Mỗi ngày xếp hạng 150 mã thanh khoản nhất theo giá trị alpha. Tín hiệu tính bằng giá đóng cửa ngày *t*, khớp ở giá đóng cửa *t+1*, hưởng lợi suất từ *t+2*. Không mua được khi trần, không bán được khi sàn.
+2. Danh mục chỉ mua: vào khi thuộc nhóm 30% đầu, ra khi rớt khỏi 50% đầu, xét lại mỗi 5 phiên. Khi biến động vượt trội tăng cao, danh mục được kéo về gần rổ.
+3. Phí mua 0,15%, phí và thuế bán 0,25%. Kết quả so với rổ chia đều 150 mã đó.
+4. Lịch sử chia theo thời gian: train 60% (GP và trọng số ghép học ở đây), validation 20% (quyết định đạt hay không, LLM được thấy), test 20% (chỉ tính cho alpha đã qua validation, LLM không bao giờ thấy).
+5. Vào thư viện khi trên validation: IR ≥ 0,8, vượt rổ ≥ 5%/năm, thắng rổ ≥ 70% số năm, sụt giảm so với rổ ≤ 25%, phí gấp đôi vẫn dương; đồng thời dương trên train và trên test, và không trùng alpha đã có.
+
+Ngưỡng này khó đạt, nên một lần chạy không tìm được alpha nào là bình thường. Khi thư viện trống, hệ thống báo "không có tín hiệu" thay vì đưa tín hiệu chưa kiểm chứng.
+
+**Giới hạn.** Database không có các mã đã rời sàn, nên kết quả quá khứ lạc quan hơn thực tế một chút. Chạy nhiều lần cũng làm tăng khả năng một alpha vượt ngưỡng nhờ may mắn: hãy theo dõi alpha mới trên dữ liệu mới vài tháng trước khi tin.
+
+**Tín hiệu trên tab Alpha:** `buy` thuộc nhóm 30% đầu, `hold` chỉ giữ nếu đã có, `avoid` không nắm giữ (không phải bán khống), `neutral` không có tín hiệu.
 
 **Chạy Alpha-GPT qua Web UI:**
 
@@ -371,14 +387,17 @@ Chỉnh sửa `tradingagents/alpha/config.py`:
 ```python
 @dataclass
 class PipelineConfig:
-    ic_signal_threshold:  float = 0.02   # IC_OOS tối thiểu để alpha đạt chuẩn
-    sharpe_min_threshold: float = 1.0    # Sharpe ratio tối thiểu
-    return_min_threshold: float = 0.0    # Annualized return tối thiểu
-    test_ratio:           float = 0.3    # Tỷ lệ out-of-sample
-    min_sota:             int   = 3      # Số alpha SOTA tối thiểu để dừng
-    max_sota:             int   = 5      # Số alpha SOTA tối đa lưu giữ
-    corr_threshold:       float = 0.55   # Ngưỡng tương quan để dedup alpha
-    gp_iterations:        int   = 15     # Số vòng GP per seed alpha
-    population_size:      int   = 6      # Kích thước population trong GP
-    rag_top_k:            int   = 5      # Số alpha lấy từ kho tri thức
+    train_ratio:       float = 0.6    # GP và trọng số ghép học ở đây
+    val_ratio:         float = 0.2    # Quyết định alpha đạt chuẩn; phần còn lại là test
+    universe_size:     int   = 150    # Số mã thanh khoản nhất được xếp hạng mỗi ngày
+    entry_quantile:    float = 0.30   # Mua khi thuộc nhóm đầu này
+    exit_quantile:     float = 0.50   # Bán khi rớt khỏi nhóm này
+    rebalance_days:    int   = 5
+    min_ir:            float = 0.8    # Ngưỡng IR trên validation, sau phí
+    min_excess_return: float = 0.05   # Vượt rổ tối thiểu mỗi năm
+    max_drawdown:      float = 0.25   # Sụt giảm tối đa so với rổ
+    corr_threshold:    float = 0.7    # Tương quan tối đa với alpha đã có
+    min_sota:          int   = 1      # Đủ số alpha đạt chuẩn thì dừng sớm
+    num_seeds_initial: int   = 12     # Số công thức LLM sinh ở vòng đầu
+    gp_generations:    int   = 3      # Giữ thấp: tìm lâu hơn dễ khớp nhiễu của train
 ```
