@@ -1,448 +1,223 @@
 """
-Cross-sectional IC evaluation và portfolio metrics.
+Chấm điểm alpha.
 
-Quá trình tính return:
-  1. Mỗi ngày t trong OOS period:
-     - Long leg  = các ticker có signal[t] > median → equal weight
-     - Short leg = các ticker có signal[t] <= median → equal weight
-     - daily_pnl[t] = mean(long leg returns[t+2]) - mean(short leg returns[t+2])
-       = long-short spread return T+2 (dollar-neutral, equal-weight)
+Lịch sử được chia theo thời gian thành ba phần:
+  train       GP và trọng số ghép học ở đây
+  validation  quyết định alpha có đạt ngưỡng không; LLM được thấy kết quả này
+  test        chỉ được tính cho alpha đã qua validation, và không bao giờ đưa lại cho LLM
 
-  2. Annualized return = geometric:
-     total_return = prod(1 + daily_pnl) - 1
-     ann_return   = (1 + total_return)^(252/n_days) - 1
-
-  Ý nghĩa: spread return sau T+2, trừ transaction cost, trừ 0.1% short tax.
-
-Sharpe:
-  Sharpe = mean(daily_pnl) / std(daily_pnl) * sqrt(252)
-  Đây là Sharpe của long-short spread portfolio T+2 + costs.
-  
-Costs:
-  - Turnover cost: 0.15% per unit turnover (15bps mỗi chiều)
-  - Short tax: 0.1% (VN transaction tax)
+Mọi chỉ số đều sau phí và so với rổ chia đều nhóm mã thanh khoản:
+  IR             lợi nhuận vượt trội / độ dao động của nó, theo năm
+  excess_return  lợi nhuận vượt trội mỗi năm
+  max_drawdown   sụt giảm sâu nhất so với rổ (số dương)
+  positive_years tỷ lệ năm thắng rổ
 """
+
+import logging
+from functools import cached_property
+from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
-from typing import Tuple, Optional
-from copy import deepcopy
-from typing import Dict, Any
-import logging
 
-from tradingagents.alpha.engine import operators as op
-from tradingagents.alpha.engine.validators import validate_formula
-from tradingagents.alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.config import DEFAULT_CONFIG, METRIC_VERSION, PipelineConfig
+from tradingagents.alpha.engine import portfolio
+from tradingagents.alpha.engine.dataset import Panel
+from tradingagents.alpha.engine.expression import Evaluator, FormulaError, Node, check, parse
 
 log = logging.getLogger(__name__)
 
-DATA_FIELDS = list({
-    "open", "high", "low", "close", "volume",
-    "vwap", "adv20", "returns",
-    "sma_5", "sma_20", "ema_10",
-    "momentum_3", "momentum_10",
-    "rsi_14", "macd", "macd_signal",
-    "bb_upper", "bb_middle", "bb_lower",
-    "obv",
-})
-
-IC_SIGNAL_THRESHOLD = DEFAULT_CONFIG.ic_signal_threshold
-SHARPE_MIN_THRESHOLD = DEFAULT_CONFIG.sharpe_min_threshold
-RETURN_MIN_THRESHOLD = DEFAULT_CONFIG.return_min_threshold
+TRADING_DAYS = 252
+_MIN_SESSIONS = 200          # mỗi phần phải có ít nhất ngần này phiên
+_MIN_COVERAGE = 0.5          # tỷ lệ mã trong nhóm phải có tín hiệu
+_MIN_DISTINCT = 10           # số mức tín hiệu khác nhau tối thiểu trong một ngày
+_MIN_YEAR_SESSIONS = 60      # năm lẻ ngắn hơn không được tính vào tỷ lệ năm thắng
 
 
-def _is_constant_series(s: pd.Series) -> bool:
-    """True nếu series không có đủ biến thiên để tính correlation."""
-    if s is None:
-        return True
-    x = s.dropna()
-    if len(x) < 2:
-        return True
-    return x.nunique() < 2
-
-
-# ── Cross-sectional IC ────────────────────────────────────────────────
-
-def compute_ic(
-    signal_all: pd.DataFrame,
-    forward_return: pd.DataFrame,
-) -> float:
-    """
-    Tính Spearman IC cross-sectional.
-    Tại mỗi ngày t: corr(signal[t, :], fwd_ret[t, :]) across tickers.
-    Returns: (mean_ic, ic_ir, ic_series)
-      mean_ic:   E[IC_t]
-    """
-    common_dates   = signal_all.index.intersection(forward_return.index)
-    common_tickers = signal_all.columns.intersection(forward_return.columns)
-
-    sig = signal_all.loc[common_dates, common_tickers]
-    fwd = forward_return.loc[common_dates, common_tickers]
-
-    # Adaptive min_tickers: 30% universe, floor tại 10
-    n_universe = len(common_tickers)
-    min_tickers_for_ic = max(10, int(n_universe * 0.30))
-
-    ic_list = []
-    for date in common_dates:
-        row_sig = sig.loc[date].dropna()
-        row_fwd = fwd.loc[date].dropna()
-        common_t = row_sig.index.intersection(row_fwd.index)
-        if len(common_t) < min_tickers_for_ic:
-            continue
-        s_sig = row_sig[common_t]
-        s_fwd = row_fwd[common_t]
-        if _is_constant_series(s_sig) or _is_constant_series(s_fwd):
-            continue
-        ic = s_sig.corr(s_fwd, method="spearman")
-        if not np.isnan(ic):
-            ic_list.append((date, ic))
-
-    if not ic_list:
+def information_ratio(excess: pd.Series) -> float:
+    spread = excess.std()
+    if len(excess) < 20 or not spread > 1e-12:
         return float("nan")
-
-    ic_series = pd.Series({d: v for d, v in ic_list}, name="ic")
-    mean_ic   = float(ic_series.mean())
-
-    return mean_ic
+    return float(excess.mean() / spread * TRADING_DAYS ** 0.5)
 
 
-def _build_namespace(df: pd.DataFrame, industry=None) -> dict:
-    ns = {name: getattr(op, name) for name in dir(op) if not name.startswith("_")}
-    ns.update({"df": df, "np": np, "pd": pd})
-    for col in DATA_FIELDS:
-        col_lower = col.lower()
-        if col_lower in df.columns:
-            ns[col_lower] = df[col_lower]
-            ns[col] = df[col_lower]
-        elif col in df.columns:
-            ns[col] = df[col]
-    if industry is not None:
-        ns["industry"] = industry
-    return ns
+def measure(net: pd.Series, benchmark: pd.Series) -> Dict[str, float]:
+    excess = net - benchmark
+    relative = ((1 + net) / (1 + benchmark)).cumprod()
+    by_year = excess.groupby(excess.index.year)
+    years = by_year.mean()[by_year.size() >= _MIN_YEAR_SESSIONS]
+    return {
+        "ir": information_ratio(excess),
+        "excess_return": float(excess.mean() * TRADING_DAYS),
+        "max_drawdown": float(1 - (relative / relative.cummax().clip(lower=1)).min()),
+        "positive_years": float((years > 0).mean()) if len(years) else float("nan"),
+    }
 
 
-def _is_valid_signal(series: pd.Series, min_valid_ratio: float = 0.5) -> tuple:
-    if series is None:
-        return False, "None"
-    n = len(series)
-    if n == 0:
-        return False, "empty"
-    n_valid = series.dropna().shape[0]
-    if n_valid / n < min_valid_ratio:
-        return False, f"too many NaN ({n - n_valid}/{n})"
-    s = series.dropna()
-    if s.std() < 1e-9:
-        return False, "constant"
-    if (s == 0).mean() > 0.65:
-        return False, "too sparse"
-    return True, "OK"
+def rank_ic(panel: Panel, ranks: pd.DataFrame, horizon: int) -> pd.Series:
+    """Tương quan hạng mỗi ngày giữa tín hiệu và lợi suất từ t+1 tới t+1+horizon."""
+    close = panel.fields["close"]
+    future = close.shift(-1 - horizon) / close.shift(-1) - 1
+    both = ranks.notna() & future.notna()
+    a = ranks.where(both).rank(axis=1)
+    b = future.where(both).rank(axis=1)
+    a, b = a.sub(a.mean(axis=1), axis=0), b.sub(b.mean(axis=1), axis=0)
+    ic = (a * b).sum(axis=1) / np.sqrt((a ** 2).sum(axis=1) * (b ** 2).sum(axis=1))
+    return ic.where(both.sum(axis=1) >= 20)
 
 
-def _exec_on_ticker(formula: str, ticker_df: pd.DataFrame) -> Optional[pd.Series]:
-    ns = _build_namespace(ticker_df)
-    exec(formula, ns)
-    signal = ns.get("alpha")
-    if not isinstance(signal, pd.Series):
-        return None
-    signal = signal.replace([np.inf, -np.inf], np.nan)
-    return signal
+class _Segmented:
+    """Dữ liệu tới một mốc thời gian, kèm bộ tính công thức và rổ so sánh."""
+
+    def __init__(self, panel: Panel, config: PipelineConfig):
+        self.panel, self.config = panel, config
+        self.evaluator = Evaluator(panel)
+        self.benchmark = portfolio.benchmark_returns(panel)
+
+    def run(self, node: Node, costs: Tuple[float, ...] = (1.0,)):
+        """Trả về (thứ hạng, danh sách lợi suất theo từng mức phí, vòng quay)."""
+        ranks = self.evaluator.signal(node)
+        targets = portfolio.build_portfolio(self.panel, ranks, self.benchmark, self.config)
+        runs = [portfolio.simulate(self.panel, targets, self.config, cost) for cost in costs]
+        return ranks, [net for net, _ in runs], runs[0][1]
 
 
-def eval_alpha(
-    alpha_def: Dict[str, Any],
-    df_by_ticker: Dict[str, pd.DataFrame],
-    forward_return: pd.DataFrame,
-) -> Dict[str, Any]:
-    """
-    Full cross-sectional evaluation trên toàn universe.
-    IC_OOS được tính trên 30% ngày cuối.
-    IC_IS lấy từ GP fitness (alpha_def['ic_is']).
-    """
-    result = deepcopy(alpha_def)
-    result.update({
-        "ic_is": alpha_def.get("ic_is"),
-        "ic_oos": None,
-        "sharpe_oos": None,
-        "return_oos": None,
-        "turnover": None,
-        "status": "EVAL_ERROR",
-        "series": None,
-    })
-
-    formula = alpha_def.get("formula", "")
-    is_valid, err_msg = validate_formula(formula)
-    if not is_valid:
-        result["error"] = f"validation: {err_msg}"
-        return result
-
-    try:
-        signal_all = {}
-        skip_count = 0
-        for ticker, ticker_df in df_by_ticker.items():
-            try:
-                signal_by_ticker = _exec_on_ticker(formula, ticker_df)
-                if signal_by_ticker is not None:
-                    valid, _ = _is_valid_signal(signal_by_ticker)
-                    if valid:
-                        signal_all[ticker] = signal_by_ticker
-                    else:
-                        skip_count += 1
-            except Exception:
-                skip_count += 1
-
-        if len(signal_all) < 3:
-            result["error"] = (
-                f"chỉ có {len(signal_all)} tickers có signal hợp lệ "
+class Backtester:
+    def __init__(self, panel: Panel, config: PipelineConfig = DEFAULT_CONFIG):
+        self.panel, self.config = panel, config
+        dates = panel.dates[panel.dates >= pd.Timestamp(config.start_date)]
+        # Bỏ đoạn đầu khi các cửa sổ dài chưa đủ dữ liệu
+        warm = panel.dates[min(len(panel.dates) - 1, 250)]
+        dates = dates[dates >= warm]
+        n_train = int(len(dates) * config.train_ratio)
+        n_val = int(len(dates) * config.val_ratio)
+        if min(n_train, n_val, len(dates) - n_train - n_val) < _MIN_SESSIONS:
+            raise ValueError(
+                f"Chỉ có {len(dates)} phiên để chấm điểm, cần ít nhất"
+                f" {int(_MIN_SESSIONS / min(config.val_ratio, 1 - config.train_ratio - config.val_ratio)) + 1}."
+                " Hãy nạp thêm lịch sử giá."
             )
-            return result
+        self.start, self.train_end = dates[0], dates[n_train - 1]
+        self.val_start, self.val_end = dates[n_train], dates[n_train + n_val - 1]
+        self.test_start, self.test_end = dates[n_train + n_val], dates[-1]
 
-        signal_all_df = pd.DataFrame(signal_all)
-        signal_all_df.index = pd.to_datetime(signal_all_df.index)
-        signal_all_df.index.name = "date"
-
-        fwd = forward_return.copy()
-        fwd.index = pd.to_datetime(fwd.index)
-
-        signal_all_normalized = signal_all_df.apply(
-            lambda row: (row - row.mean()) / (row.std() + 1e-9),
-            axis=1,
+    def describe(self) -> str:
+        return (
+            f"train {self.start:%d/%m/%Y}–{self.train_end:%d/%m/%Y}, "
+            f"validation tới {self.val_end:%d/%m/%Y}, test tới {self.test_end:%d/%m/%Y}"
         )
 
-        common_dates = signal_all_normalized.index.intersection(fwd.index)
-        common_tickers = signal_all_normalized.columns.intersection(fwd.columns)
-        log.debug(
-            f"[Eval:{alpha_def.get('id','?')}] "
-            f"{len(common_tickers)} tickers x {len(common_dates)} dates "
-            f"(valid={len(signal_all)}, skipped={skip_count})"
-        )
+    # Mỗi phần chỉ được dựng từ dữ liệu tới mốc của nó, nên không thể lỡ dùng dữ liệu về sau.
+    @cached_property
+    def _train(self) -> _Segmented:
+        return _Segmented(self.panel.until(self.train_end), self.config)
 
-        n_universe = len(signal_all_normalized.columns)
-        min_tickers_eval = max(10, int(n_universe * 0.30))
+    @cached_property
+    def _development(self) -> _Segmented:
+        return _Segmented(self.panel.until(self.val_end), self.config)
 
-        if len(common_tickers) < min_tickers_eval or len(common_dates) < 60:
-            result["error"] = (
-                f"không đủ overlap: {len(common_tickers)} tickers "
-                f"(cần {min_tickers_eval}), {len(common_dates)} dates"
-            )
-            return result
+    @cached_property
+    def _full(self) -> _Segmented:
+        return _Segmented(self.panel, self.config)
 
-    except Exception as e:
-        result["error"] = str(e)[:120]
-        return result
-
-    test_ratio = DEFAULT_CONFIG.test_ratio
-    common_dates_sorted = sorted(signal_all_normalized.index.intersection(fwd.index))
-    split_idx = int(len(common_dates_sorted) * (1 - test_ratio))
-    test_dates = common_dates_sorted[split_idx:]
-
-    ic_oos = compute_ic(
-        signal_all_normalized.loc[test_dates],
-        fwd.loc[test_dates],
-    )
-    sharpe_oos = compute_sharpe_oos(signal_all_normalized, fwd)
-    ann_return = compute_return_oos(signal_all_normalized, fwd)
-    turnover = compute_turnover(signal_all_normalized)
-
-    ic_oos_val = ic_oos if (ic_oos is not None and np.isfinite(ic_oos)) else 0.0
-    sharpe_val = sharpe_oos if (sharpe_oos is not None and np.isfinite(sharpe_oos)) else None
-    return_val = ann_return if (ann_return is not None and np.isfinite(ann_return)) else None
-
-    if ic_oos_val <= 0:
-        status = "WEAK"
-        weak_reason = f"IC_OOS={ic_oos_val:+.4f} <= 0: signal sai chiều"
-    else:
-        reasons = []
-        if ic_oos_val < IC_SIGNAL_THRESHOLD:
-            reasons.append(f"IC_OOS={ic_oos_val:+.4f} < {IC_SIGNAL_THRESHOLD} (IC dương nhưng yếu)")
-        if sharpe_val is None or sharpe_val <= SHARPE_MIN_THRESHOLD:
-            sv = 0.0 if sharpe_val is None else sharpe_val
-            reasons.append(f"Sharpe_OOS={sv:+.4f} <= {SHARPE_MIN_THRESHOLD}")
-        if return_val is None or return_val <= RETURN_MIN_THRESHOLD:
-            rv = 0.0 if return_val is None else return_val
-            reasons.append(f"Return_OOS={rv:+.4f} <= {RETURN_MIN_THRESHOLD}")
-        status = "WEAK" if reasons else "OK"
-        weak_reason = "; ".join(reasons) if reasons else None
-
-    result.update({
-        "ic_is": _r(result.get("ic_is"), 6),
-        "ic_oos": _r(ic_oos, 6),
-        "sharpe_oos": _r(sharpe_oos, 4),
-        "return_oos": _r(ann_return, 4),
-        "turnover": _r(turnover, 4),
-        "status": status,
-        "signal": signal_all_normalized,
-    })
-
-    if weak_reason is not None:
-        result["weak_reason"] = weak_reason
-    return result
-
-
-def _r(val, decimals):
-    if val is None or not np.isfinite(val):
+    def _problem(self, ranks: pd.DataFrame, universe: pd.DataFrame) -> Optional[str]:
+        ranks, universe = ranks.loc[self.start:], universe.loc[self.start:]
+        coverage = ranks.count(axis=1).sum() / max(1, universe.sum(axis=1).sum())
+        if coverage < _MIN_COVERAGE:
+            return f"chỉ {coverage:.0%} mã có tín hiệu"
+        distinct = ranks.iloc[::20].nunique(axis=1).median()
+        if distinct < _MIN_DISTINCT:
+            return f"tín hiệu chỉ có {distinct:.0f} mức khác nhau mỗi ngày, không xếp hạng được"
         return None
-    return round(float(val), decimals)
+
+    def train_excess(self, node: Node) -> Optional[pd.Series]:
+        """Lợi nhuận vượt trội sau phí trên train; None nếu tín hiệu không dùng được."""
+        train = self._train
+        ranks, (net,), _ = train.run(node)
+        if self._problem(ranks, train.panel.universe):
+            return None
+        return (net - train.benchmark).loc[self.start:]
+
+    def development_excess(self, node: Node) -> pd.Series:
+        """Lợi nhuận vượt trội trên train + validation, để so tương quan giữa các alpha."""
+        dev = self._development
+        _, (net,), _ = dev.run(node)
+        return (net - dev.benchmark).loc[self.start:]
+
+    def evaluate(self, alpha: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Thêm chỉ số vào `alpha`. status:
+          OK          đạt mọi ngưỡng trên validation (test_passed cho biết có đạt nốt trên test không)
+          WEAK        chưa đạt, lý do ở weak_reason
+          EVAL_ERROR  công thức không tính được, lý do ở error
+        """
+        result = {**alpha, "metric_version": METRIC_VERSION, "status": "EVAL_ERROR", "test_passed": False}
+        try:
+            node = parse(alpha.get("formula", ""))
+            check(node)
+        except FormulaError as exc:
+            return {**result, "error": f"validation: {exc}"}
+
+        dev = self._development
+        try:
+            ranks, (net, net_costly), turnover = dev.run(node, costs=(1.0, 2.0))
+        except Exception as exc:
+            log.debug("Không tính được %s", alpha.get("formula"), exc_info=True)
+            return {**result, "error": f"runtime: {exc}"[:200]}
+        problem = self._problem(ranks, dev.panel.universe)
+        if problem:
+            return {**result, "error": problem}
+
+        train = measure(net.loc[self.start:self.train_end], dev.benchmark.loc[self.start:self.train_end])
+        val_benchmark = dev.benchmark.loc[self.val_start:]
+        val = measure(net.loc[self.val_start:], val_benchmark)
+        costly = measure(net_costly.loc[self.val_start:], val_benchmark)
+        ic = rank_ic(dev.panel, ranks, self.config.ic_horizon).loc[self.val_start:].mean()
+
+        reasons = self._reasons(train, val, costly)
+        result.update(
+            status="WEAK" if reasons else "OK",
+            ic_oos=_round(ic),
+            ir_train=_round(train["ir"], 3),
+            excess_return_train=_round(train["excess_return"]),
+            ir_val=_round(val["ir"], 3),
+            excess_return=_round(val["excess_return"]),
+            max_drawdown=_round(val["max_drawdown"]),
+            positive_years=_round(val["positive_years"], 2),
+            excess_return_double_cost=_round(costly["excess_return"]),
+            turnover=_round(turnover.loc[self.val_start:].mean()),
+        )
+        if reasons:
+            result["weak_reason"] = "; ".join(reasons)
+            return result
+        return {**result, **self._test(node)}
+
+    def _reasons(self, train: dict, val: dict, costly: dict) -> List[str]:
+        c = self.config
+        checks = [
+            (val["ir"] >= c.min_ir, f"IR {val['ir']:+.2f} < {c.min_ir}"),
+            (val["excess_return"] >= c.min_excess_return,
+             f"vượt rổ {val['excess_return']:+.1%}/năm < {c.min_excess_return:.0%}"),
+            (val["positive_years"] >= c.min_positive_years,
+             f"chỉ {val['positive_years']:.0%} số năm thắng rổ"),
+            (val["max_drawdown"] <= c.max_drawdown,
+             f"sụt giảm {val['max_drawdown']:.0%} > {c.max_drawdown:.0%}"),
+            (costly["excess_return"] > 0,
+             f"phí gấp đôi thì còn {costly['excess_return']:+.1%}/năm"),
+            (train["excess_return"] > 0, f"train chỉ {train['excess_return']:+.1%}/năm"),
+        ]
+        return [text for passed, text in checks if not passed]
+
+    def _test(self, node: Node) -> Dict[str, Any]:
+        _, (net,), _ = self._full.run(node)
+        test = measure(net.loc[self.test_start:], self._full.benchmark.loc[self.test_start:])
+        return {
+            "ir_test": _round(test["ir"], 3),
+            "excess_return_test": _round(test["excess_return"]),
+            "max_drawdown_test": _round(test["max_drawdown"]),
+            "test_passed": test["excess_return"] > 0,
+        }
 
 
-# ── Portfolio daily PnL helper ────────────────────────────────────────
-
-def _build_daily_pnl(
-    signal_all: pd.DataFrame,
-    forward_return: pd.DataFrame,
-    test_dates: list,
-    cost_per_turnover: float = 0.0015,
-) -> np.ndarray:
-    """
-    Tính daily portfolio return với rank-based continuous positions.
-
-    Mỗi ngày t:
-      1. Rank signal[t] across tickers: rank 1..n
-      2. position_i = (rank_i - (n+1)/2) / ((n-1)/2)
-         → top ticker:    position = +1.0  (mua nhiều nhất)
-         → median ticker: position =  0.0  (không giao dịch)
-         → bottom ticker: position = -1.0  (bán nhiều nhất)
-      3. Normalize: pos = pos / sum(|pos|)  → sum(|pos|) = 1
-      4. gross_pnl[t] = sum(pos_i * fwd_ret_i)
-      5. net_pnl[t] = gross_pnl[t] - turnover_cost - short_tax
-
-    Tính chất:
-      - Dollar-neutral: sum(pos) = 0
-      - Signal mạnh → position lớn, signal yếu → position nhỏ
-      - Liên tục, không bị mất thông tin như binary +1/-1
-      - Short tax: 0.1% trên magnitude short positions
-    """
-    common_tickers = signal_all.columns.intersection(forward_return.columns)
-    sig = signal_all[common_tickers]
-    fwd = forward_return[common_tickers]
-
-    daily_pnl = []
-    prev_pos = None
-
-    for date in test_dates:
-        if date not in sig.index or date not in fwd.index:
-            continue
-        row_sig = sig.loc[date].dropna()
-        row_fwd = fwd.loc[date].dropna()
-        common_t = row_sig.index.intersection(row_fwd.index)
-        n = len(common_t)
-        if n < 4:
-            continue
-
-        ranks = row_sig[common_t].rank(ascending=True)
-        pos   = (ranks - (n + 1) / 2) / ((n - 1) / 2 + 1e-9)
-        abs_sum = pos.abs().sum()
-        if abs_sum < 1e-9:
-            continue
-        pos = pos / abs_sum
-
-        gross_pnl = float((pos * row_fwd[common_t]).sum())
-
-        # Turnover = sum(|pos[t] - pos[t-1]|) / 2
-        if prev_pos is not None:
-            prev_aligned = prev_pos.reindex(common_t).fillna(0)
-            turnover = float((pos - prev_aligned).abs().sum()) / 2
-        else:
-            turnover = float(pos.abs().sum()) / 2
-
-        # Tax on short positions (0.1% = 0.001)
-        short_tax = float((pos[pos < 0].abs().sum()) * 0.001)
-
-        net_pnl = gross_pnl - cost_per_turnover * turnover - short_tax
-        daily_pnl.append(net_pnl)
-        prev_pos = pos
-
-    return np.array(daily_pnl)
-
-
-# ── Sharpe ratio ──────────────────────────────────────────────────────
-
-def compute_sharpe_oos(
-    signal_all: pd.DataFrame,
-    forward_return: pd.DataFrame,
-    cost_per_turnover: float = 0.0015,
-    test_ratio: float = None,
-) -> float:
-    """
-    Sharpe sau khi trừ transaction cost + 0.1% short tax.
-    
-    COSTS: 
-      - Turnover cost: cost_per_turnover * turnover (mặc định 0.15% = 15bps mỗi chiều)
-      - Short tax: 0.1% trên magnitude short positions
-    
-    Công thức: net_pnl[t] = gross_pnl[t] - cost_per_turnover * turnover[t] - short_tax[t]
-    """
-    if test_ratio is None:
-        test_ratio = DEFAULT_CONFIG.test_ratio
-
-    common_dates = sorted(signal_all.index.intersection(forward_return.index))
-    if len(common_dates) < 60:
-        return np.nan
-
-    split_idx  = int(len(common_dates) * (1 - test_ratio))
-    test_dates = common_dates[split_idx:]
-
-    common_tickers = signal_all.columns.intersection(forward_return.columns)
-    sig = signal_all[common_tickers]
-    fwd = forward_return[common_tickers]
-
-    daily_net_pnl = _build_daily_pnl(sig, fwd, test_dates, cost_per_turnover)
-
-    arr = np.array(daily_net_pnl)
-    if len(arr) < 20:
-        return np.nan
-    std = arr.std()
-    if std < 1e-9:
-        return np.nan
-    return float(arr.mean() / std * np.sqrt(252))
-
-# ── Return ────────────────────────────────────────────────────────────
-
-def compute_return_oos(
-    signal_all: pd.DataFrame,
-    forward_return: pd.DataFrame,
-    test_ratio: float = None,
-) -> float:
-    """
-    Annualized return của long-short portfolio trên OOS period.
-
-    Geometric annualization:
-      total_return = prod(1 + daily_pnl) - 1
-      ann_return   = (1 + total_return)^(252/n_days) - 1
-
-    Fallback về arithmetic nếu total_return < -0.99 (tránh domain error).
-    """
-    if test_ratio is None:
-        test_ratio = DEFAULT_CONFIG.test_ratio
-
-    common_dates = sorted(signal_all.index.intersection(forward_return.index))
-    if len(common_dates) < 60:
-        return np.nan
-
-    split_idx  = int(len(common_dates) * (1 - test_ratio))
-    test_dates = common_dates[split_idx:]
-
-    arr = _build_daily_pnl(signal_all, forward_return, test_dates)
-    if len(arr) < 20:
-        return np.nan
-
-    n_days = len(arr)
-
-    total_return = float(np.prod(1.0 + arr) - 1.0)
-
-    if total_return <= -0.99:
-        return float(arr.mean() * 252)
-
-    ann_return = (1.0 + total_return) ** (252.0 / n_days) - 1.0
-    return float(ann_return)
-
-
-# ── Turnover ──────────────────────────────────────────────────────────
-
-def compute_turnover(signal_al: pd.DataFrame) -> float:
-    """
-    Tốc độ thay đổi signal — proxy cho transaction costs.
-    Turnover = mean(|signal[t] - signal[t-1]|) / mean(|signal[t]|)
-    """
-    diffs = signal_al.diff().abs().mean(axis=1)
-    scale = signal_al.abs().mean(axis=1)
-    return float((diffs / (scale + 1e-9)).mean())
+def _round(value: float, digits: int = 4) -> Optional[float]:
+    return round(float(value), digits) if value is not None and np.isfinite(value) else None
