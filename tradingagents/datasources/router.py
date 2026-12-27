@@ -5,9 +5,8 @@ from typing import Annotated, Optional
 logger = logging.getLogger(__name__)
 
 # Import from vendor-specific modules
-from tradingagents.dataflows.y_finance import (
+from tradingagents.datasources.yahoo_finance import (
     get_YFin_data_online, 
-    get_indicators as get_yfinance_indicators, 
     get_fundamentals as get_yfinance_fundamentals, 
     get_balance_sheet as get_yfinance_balance_sheet, 
     get_cashflow as get_yfinance_cashflow, 
@@ -15,9 +14,8 @@ from tradingagents.dataflows.y_finance import (
     get_insider_transactions as get_yfinance_insider_transactions, 
     get_market_context as get_yfinance_market_context
 )
-from tradingagents.dataflows.vnstock_finance import (
+from tradingagents.datasources.vnstock_finance import (
     get_stock_data as get_vnstock_stock_data, 
-    get_indicators as get_vnstock_indicators, 
     get_fundamentals as get_vnstock_fundamentals, 
     get_balance_sheet as get_vnstock_balance_sheet, 
     get_cashflow as get_vnstock_cashflow, 
@@ -25,13 +23,14 @@ from tradingagents.dataflows.vnstock_finance import (
     get_news as get_vnstock_news, 
     get_market_context as get_vnstock_market_context
 )
-from tradingagents.dataflows.cafef_news import get_cafef_news
-from tradingagents.dataflows.vietstock_news import get_vietstock_global_news
-from tradingagents.dataflows.openai import get_stock_news_openai, get_global_news_openai, get_fundamentals_openai
-from tradingagents.dataflows.social_media import get_f247_forum_posts, get_ticker_news
+from tradingagents.datasources.indicators import get_indicators
+from tradingagents.datasources.cafef_news import get_cafef_news
+from tradingagents.datasources.vietstock_news import get_vietstock_global_news
+from tradingagents.datasources.openai_search import get_stock_news_openai, get_global_news_openai, get_fundamentals_openai
+from tradingagents.datasources.social_media import get_f247_forum_posts, get_ticker_news
 
 # Configuration and routing logic
-from tradingagents.dataflows.config import get_config
+from tradingagents.core.config import get_config
 
 # Tools organized by category
 TOOLS_CATEGORIES = {
@@ -111,6 +110,11 @@ def _is_error_result(result) -> bool:
     ]
     return any(sig in lowered for sig in error_signatures)
 
+
+def _is_empty_result(result) -> bool:
+    """Vendor chạy được nhưng không có dữ liệu: thử vendor kế tiếp."""
+    return isinstance(result, str) and result.lstrip().startswith(("Không có", "Không tìm thấy"))
+
 # Mapping of methods to their vendor-specific implementations
 VENDOR_METHODS = {
     # core_stock_apis
@@ -124,8 +128,8 @@ VENDOR_METHODS = {
     },
     # technical_indicators
     "get_indicators": {
-        "vnstock": get_vnstock_indicators,
-        "yfinance": get_yfinance_indicators,
+        "vnstock": get_indicators,
+        "yfinance": get_indicators,
     },
     # fundamental_data
     "get_fundamentals": {
@@ -221,6 +225,7 @@ def route_to_vendor(method: str, *args, **kwargs):
     vendor_attempt_count = 0
     any_primary_vendor_attempted = False
     successful_vendor = None
+    empty_result = None
 
     for vendor in fallback_vendors:
         if vendor not in VENDOR_METHODS[method]:
@@ -264,10 +269,14 @@ def route_to_vendor(method: str, *args, **kwargs):
                         f"{impl_func.__name__} from vendor '{vendor_name}' returned error-like result: {str(result)[:220]}"
                     )
                     continue
+                if _is_empty_result(result):
+                    logger.info(f"{impl_func.__name__} from vendor '{vendor_name}' has no data: {result[:160]}")
+                    empty_result = empty_result or result
+                    continue
                 vendor_results.append(result)
                 logger.info(f"{impl_func.__name__} from vendor '{vendor_name}' completed successfully")
                     
-            except Exception as e:
+            except (Exception, SystemExit) as e:
                 # Log error but continue with other implementations
                 logger.error(f"{impl_func.__name__} from vendor '{vendor_name}' failed: {e}")
                 continue
@@ -294,6 +303,8 @@ def route_to_vendor(method: str, *args, **kwargs):
             logger.error(f"Vendor '{vendor}' produced no results")
 
     # Final result summary
+    if not results and empty_result:
+        return empty_result
     if not results:
         logger.error(f"All {vendor_attempt_count} vendor attempts failed for method '{method}'")
         if primary_vendors and not any_primary_vendor_attempted:

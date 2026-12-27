@@ -1,6 +1,4 @@
 """
-tradingagents/dataflows/f247_forum.py
-
 Scrape F247.com forum threads tagged with a stock ticker.
 URL pattern: https://f247.com/tag/{ticker}?order=activity
 """
@@ -22,15 +20,13 @@ from email.utils import parsedate_to_datetime
 log = logging.getLogger(__name__)
 
 _HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
+    # F247 trả 403 nếu client tự nhận là Chrome.
+    "User-Agent": "TradingAgents/1.0",
     "Accept-Language": "vi-VN,vi;q=0.9,en;q=0.8",
 }
 _TIMEOUT = 15
 _BASE = "https://f247.com"
+_CRAWLER_PAGE_SIZE = 20
 
 
 # ── Date helpers ──────────────────────────────────────────────────────
@@ -48,7 +44,8 @@ def _parse_vn_date(text: str) -> datetime | None:
         return None
 
     # Format: "Tháng Tư 20, 2026"
-    for vn_name, month_num in _VN_MONTHS.items():
+    # Xét tên dài trước để "Tháng Mười Một/Hai" không bị nhận nhầm thành "Tháng Mười".
+    for vn_name, month_num in sorted(_VN_MONTHS.items(), key=lambda kv: -len(kv[0])):
         if vn_name in text:
             m = re.search(r"(\d{1,2}),?\s*(\d{4})", text)
             if m:
@@ -166,6 +163,41 @@ def _extract_posts_from_preloaded(soup: BeautifulSoup, thread_url: str) -> list[
 
     return topic_data.get("post_stream", {}).get("posts", [])
 
+
+def _extract_posts_from_crawler_view(soup: BeautifulSoup) -> list[dict]:
+    """Đọc giao diện rút gọn mà Discourse trả cho client không phải trình duyệt."""
+    posts = []
+    for post_el in soup.select(".crawler-post"):
+        number = re.search(r"\d+$", post_el.get("id", ""))
+        body = post_el.select_one(".post")
+        if not number or not body:
+            continue
+        author = post_el.select_one(".creator [itemprop='name']")
+        time_el = post_el.select_one("time.post-time")
+        posts.append({
+            "post_number": int(number.group()),
+            "username": author.get_text(strip=True) if author else "",
+            "created_at": time_el.get("datetime", "") if time_el else "",
+            "cooked": body.decode_contents(),
+        })
+    return posts
+
+
+def _fetch_latest_crawler_posts(url: str, replies: int) -> list[dict]:
+    """Lấy hai trang cuối của thread dài, vì trang đầu chỉ có 20 bài cũ nhất."""
+    last_page = replies // _CRAWLER_PAGE_SIZE + 1
+    posts = []
+    for page in range(max(2, last_page - 1), last_page + 1):
+        try:
+            resp = requests.get(url, params={"page": page}, headers=_HEADERS, timeout=_TIMEOUT)
+            resp.raise_for_status()
+        except Exception as e:
+            log.warning(f"[F247] Failed to fetch page {page} of {url}: {e}")
+            continue
+        posts.extend(_extract_posts_from_crawler_view(BeautifulSoup(resp.text, "html.parser")))
+    return posts
+
+
 def _truncate_post(text: str, max_chars: int = 500) -> str:
     if len(text) <= max_chars:
         return text
@@ -276,6 +308,11 @@ def _fetch_thread_posts(
     posts = []
     parsed_posts: list[dict] = []
     raw_posts = _extract_posts_from_preloaded(soup, url)
+    if not raw_posts:
+        raw_posts = _extract_posts_from_crawler_view(soup)
+        if raw_posts:
+            raw_posts += _fetch_latest_crawler_posts(url, int(thread.get("replies", 0) or 0))
+            raw_posts = list({p["post_number"]: p for p in raw_posts}.values())
     if raw_posts:
         for raw_post in raw_posts:
             username = raw_post.get("username") or "unknown"
@@ -449,14 +486,12 @@ def get_ticker_news(
     end_dt = base_dt.replace(hour=23, minute=59, second=59, microsecond=0)
     start_dt = (end_dt - timedelta(days=look_back_days)).replace(hour=0, minute=0, second=0, microsecond=0)
 
-    query = quote_plus(f"{ticker} tin tức")
-    cd_min = start_dt.strftime("%m/%d/%Y")
-    cd_max = end_dt.strftime("%m/%d/%Y")
-    url = (
-        f"https://news.google.com/rss/search"
-        f"?q={query}&hl=vi&gl=VN&ceid=VN:vi"
-        f"&tbs=cdr:1,cd_min:{cd_min},cd_max:{cd_max}"
+    # RSS bỏ qua tham số tbs; khoảng thời gian phải nằm trong câu truy vấn.
+    query = quote_plus(
+        f"cổ phiếu {ticker.upper()} after:{start_dt - timedelta(days=1):%Y-%m-%d}"
+        f" before:{end_dt + timedelta(days=1):%Y-%m-%d}"
     )
+    url = f"https://news.google.com/rss/search?q={query}&hl=vi&gl=VN&ceid=VN:vi"
 
     try:
         feed = feedparser.parse(url)

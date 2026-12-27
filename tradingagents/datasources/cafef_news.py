@@ -7,6 +7,8 @@ import feedparser
 import requests
 import re
 
+from tradingagents.datasources.normalize import format_news
+
 
 def _parse_input_date(date_str):
     if "-" in date_str:
@@ -126,6 +128,18 @@ def _parse_cafef_deploy_date(value: str):
         ts_ms = int(m.group(1))
         return datetime.fromtimestamp(ts_ms / 1000)
     except Exception:
+        return None
+
+
+def _parse_news_time(value: str):
+    """API CafeF: yyyy-mm-dd HH:MM:SS; RSS: định dạng RFC 822."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        pass
+    try:
+        return parsedate_to_datetime(value).replace(tzinfo=None)
+    except (TypeError, ValueError):
         return None
 
 
@@ -300,15 +314,17 @@ def get_cafef_news(
 
     news_results = getNewsData(query, start_date, end_date)
 
-    news_str = ""
-
-    for news in news_results:
-        news_str += (
-            f"### {news['title']} (nguồn: {news['source']})\n"
-            f"{news['link']}\n\n{news['snippet']}\n\n"
-        )
-
     if len(news_results) == 0:
         return ""
 
-    return f"## Tin tức về {query}, từ {start_date} đến {end_date}:\n\n{news_str}"
+    items = [
+        {
+            "title": news["title"],
+            "time": _parse_news_time(news["date"]),
+            "source": news["source"],
+            "link": news["link"],
+            "summary": news["snippet"],
+        }
+        for news in news_results
+    ]
+    return format_news(query, start_date, end_date, items)
