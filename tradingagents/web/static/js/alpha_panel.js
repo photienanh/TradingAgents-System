@@ -1,7 +1,7 @@
 /**
  * alpha_panel.js
  * Quản lý section "Alpha" trong sidebar:
- *   - Tab 1: Library — hiển thị danh sách alpha từ alpha_library.json
+ *   - Tab 1: Library — hiển thị danh sách alpha trong thư viện
  *   - Tab 2: Pipeline — chạy sinh alpha, stream log lên UI
  */
 

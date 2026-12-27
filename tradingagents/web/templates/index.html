@@ -227,21 +227,11 @@
                                 </select>
                             </div>
                             <div class="form-group">
-                                <label for="deep_think_llm">Deep Think Model</label>
-                                <select id="deep_think_llm" name="deep_think_llm">
-                                    <option value="gpt-4o">GPT-4o</option>
-                                    <option value="gpt-4o-mini" selected>GPT-4o Mini</option>
-                                    <option value="openai/gpt-oss-120b">OpenAI GPT-OSS 120B</option>
-                                    <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
-                                </select>
-                            </div>
-                            <div class="form-group">
-                                <label for="quick_think_llm">Quick Think Model</label>
-                                <select id="quick_think_llm" name="quick_think_llm">
-                                    <option value="gpt-4o">GPT-4o</option>
-                                    <option value="gpt-4o-mini" selected>GPT-4o Mini</option>
-                                    <option value="openai/gpt-oss-120b">OpenAI GPT-OSS 120B</option>
-                                    <option value="claude-3-5-sonnet-20241022">Claude 3.5 Sonnet</option>
+                                <label for="llm_provider">LLM Provider</label>
+                                <select id="llm_provider" name="llm_provider">
+                                    {% for p in llm_providers %}
+                                    <option value="{{ p.id }}"{% if p.id == default_llm_provider %} selected{% endif %}{% if not p.api_key %} disabled{% endif %}>{{ p.label }} — {{ p.model }}{% if not p.api_key %} (missing API key){% endif %}</option>
+                                    {% endfor %}
                                 </select>
                             </div>
                         </div>

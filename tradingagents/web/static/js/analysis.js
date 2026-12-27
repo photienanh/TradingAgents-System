@@ -65,8 +65,7 @@ export async function startAnalysis() {
         analysts:         selectedAnalysts,
         trading_horizon:  formData.get('trading_horizon') || 'short',
         research_depth:   parseInt(formData.get('research_depth')),
-        deep_think_llm:   formData.get('deep_think_llm'),
-        quick_think_llm:  formData.get('quick_think_llm'),
+        llm_provider:     formData.get('llm_provider'),
         max_debate_rounds: parseInt(formData.get('research_depth')),
     };
 

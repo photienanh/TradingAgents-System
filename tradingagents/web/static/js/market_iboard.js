@@ -111,11 +111,10 @@ async function loadMarketData(group = 'VN30') {
     try {
         const url = `/api/market/data${group ? '?group=' + group : ''}`;
         const response = await fetch(url);
+        const data = await response.json().catch(() => ({}));
         if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+            throw new Error(data.error || `HTTP ${response.status}`);
         }
-        
-        const data = await response.json();
         
         if (!data.data || data.data.length === 0) {
             showError('Không có dữ liệu');
