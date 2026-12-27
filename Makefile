@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help run dev db env stop import alpha test backup
+.PHONY: help run dev db env stop import backfill alpha test backup
 
 PYTHON   ?= python3
 BIN      := .venv/bin
@@ -31,6 +31,9 @@ stop: ## Dừng database (giữ nguyên dữ liệu)
 
 import: db ## Nạp dữ liệu từ data/ vào database
 	@$(BIN)/python -m tradingagents.cli.import_data
+
+backfill: db ## Nạp thêm lịch sử giá từ 2011 cho Alpha-GPT
+	@$(BIN)/python -m tradingagents.cli.backfill_prices
 
 alpha: db ## Chạy Alpha-GPT: make alpha IDEA="..." ITERATIONS=5
 	@$(BIN)/python -m tradingagents.cli.run_alpha --idea "$$IDEA" --iterations $(ITERATIONS)

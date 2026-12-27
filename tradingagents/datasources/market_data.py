@@ -33,7 +33,7 @@ def load_ticker_frame(ticker: str) -> Optional[pd.DataFrame]:
     raw = prices.load_prices(ticker)
     if raw.empty:
         return None
-    return add_technical_indicators(raw.drop(columns="ticker").set_index("time"))
+    return add_technical_indicators(raw.drop(columns=["ticker", "value"]).set_index("time"))
 
 
 def _fetch_remote(ticker: str, start: str, end: str) -> pd.DataFrame:
@@ -83,6 +83,37 @@ def _rescale_history(local: pd.DataFrame, remote: pd.DataFrame) -> pd.DataFrame:
         if abs(volume_ratio - 1) > 0.002:
             local["volume"] = (local["volume"] * volume_ratio).round().astype("int64")
     return local
+
+
+def extend_history(ticker: str, older: pd.DataFrame) -> int:
+    """
+    Thêm các phiên trước phiên đầu tiên trong database; phiên đã có không đổi.
+    Giá và khối lượng cũ được đưa về cùng mức điều chỉnh bằng tỷ lệ ở đoạn trùng nhau.
+    Trả về số phiên đã thêm, 0 nếu không có đoạn trùng đủ tin cậy.
+    """
+    local = prices.load_prices(ticker)
+    if local.empty or older.empty:
+        return 0
+    both = older[older["volume"] > 0].merge(
+        local[local["volume"] > 0], on="time", suffixes=("_old", "_local")
+    ).sort_values("time")
+    same = both["close_old"].pct_change().corr(both["close_local"].pct_change())
+    if len(both) < 10 or not same > 0.9:
+        log.warning("[MarketData] Bỏ qua lịch sử cũ của %s: hai nguồn không khớp", ticker)
+        return 0
+
+    older = older[older["time"] < local["time"].min()].copy()
+    columns = ["open", "high", "low", "close"]
+    older[columns] = (older[columns] * both["close_local"].iloc[0] / both["close_old"].iloc[0]).round(2)
+    volume_ratio = (both["volume_local"] / both["volume_old"]).median()
+    if abs(volume_ratio - 1) > 0.02:
+        older["volume"] = (older["volume"] * volume_ratio).round()
+    older = older[(older[columns] > 0).all(axis=1)]
+    if older.empty:
+        return 0
+    keep = ["time", *_OHLCV, "value"]
+    prices.save_prices(ticker, pd.concat([older[keep], local[keep]], ignore_index=True))
+    return len(older)
 
 
 def refresh_ticker(

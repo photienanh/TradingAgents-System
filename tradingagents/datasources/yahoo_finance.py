@@ -140,6 +140,34 @@ def _download(symbols: list[str], start: str, end: str, interval: str = "1d") ->
     }
 
 
+def fetch_history_with_value(symbols: list[str], start: str, end: str) -> dict[str, pd.DataFrame]:
+    """
+    Lịch sử ngày của nhiều mã: OHLC điều chỉnh, volume, và value = giá chưa điều chỉnh × volume.
+    Cột time, open, high, low, close, volume, value.
+    """
+    tickers = {s: _normalize_vn_ticker(s) for s in symbols}
+    raw = yf.download(
+        list(tickers.values()), start=start, end=end, multi_level_index=True, progress=False,
+        auto_adjust=False,
+    )
+    if raw is None or raw.empty:
+        return {}
+    available = set(raw.columns.get_level_values(1))
+    result = {}
+    for symbol, ticker in tickers.items():
+        if ticker not in available:
+            continue
+        table = raw.xs(ticker, axis=1, level=1).dropna()
+        factor = table["Adj Close"] / table["Close"]
+        result[symbol] = pd.DataFrame({
+            "time": pd.DatetimeIndex(table.index).tz_localize(None).normalize(),
+            **{c.lower(): (table[c] * factor).to_numpy() for c in ("Open", "High", "Low", "Close")},
+            "volume": table["Volume"].to_numpy(),
+            "value": (table["Close"] * table["Volume"]).to_numpy(),
+        })
+    return result
+
+
 def _daily_from_hourly(raw: pd.DataFrame) -> pd.DataFrame:
     """Gộp nến giờ thành nến ngày theo giờ Việt Nam."""
     index = raw.index.tz_convert("Asia/Ho_Chi_Minh") if raw.index.tz is not None else raw.index
