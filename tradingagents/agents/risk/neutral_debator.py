@@ -1,7 +1,4 @@
-"""
-tradingagents/agents/risk_mgmt/neutral_debator.py
-"""
-from tradingagents.agents.utils.text_sanitize import sanitize_for_prompt
+from tradingagents.agents.text_sanitize import sanitize_for_prompt
 
 
 def create_neutral_debator(llm):

@@ -1,5 +1,5 @@
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-from tradingagents.agents.utils.agent_utils import get_f247_forum_posts, get_ticker_news
+from tradingagents.tools import get_f247_forum_posts, get_ticker_news
 
 _HORIZON_CTX_SOCIAL = {
     "short": (

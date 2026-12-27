@@ -1,5 +1,5 @@
-from tradingagents.agents.utils.agent_utils import create_msg_delete
-from tradingagents.agents.utils.agent_states import AgentState, InvestDebateState, RiskDebateState
+from tradingagents.agents.messages import create_msg_delete
+from tradingagents.agents.state import AgentState, InvestDebateState, RiskDebateState
 
 from tradingagents.agents.analysts.fundamentals_analyst import create_fundamentals_analyst
 from tradingagents.agents.analysts.market_analyst import create_market_analyst
@@ -10,9 +10,9 @@ from tradingagents.agents.analysts.alpha_analyst import create_alpha_analyst
 from tradingagents.agents.researchers.bear_researcher import create_bear_researcher
 from tradingagents.agents.researchers.bull_researcher import create_bull_researcher
 
-from tradingagents.agents.risk_mgmt.aggresive_debator import create_risky_debator
-from tradingagents.agents.risk_mgmt.conservative_debator import create_safe_debator
-from tradingagents.agents.risk_mgmt.neutral_debator import create_neutral_debator
+from tradingagents.agents.risk.risky_debator import create_risky_debator
+from tradingagents.agents.risk.safe_debator import create_safe_debator
+from tradingagents.agents.risk.neutral_debator import create_neutral_debator
 
 from tradingagents.agents.managers.research_manager import create_research_manager
 from tradingagents.agents.managers.portfolio_manager import create_portfolio_manager

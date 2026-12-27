@@ -1,7 +1,7 @@
 import logging
 from typing import Any, Dict, List, Optional
 
-from alpha.daily_runner import compute_ticker_signal, load_alpha_definitions
+from tradingagents.alpha.signals import compute_ticker_signal, load_alpha_definitions
 
 log = logging.getLogger(__name__)
 
@@ -147,11 +147,6 @@ def _fallback_plain_report(raw: Dict[str, Any]) -> str:
 
 
 def create_alpha_analyst(llm):
-    """
-    alpha_formula_dir / alpha_values_dir kept for backward compatibility.
-    New flow reads from data/alpha_library.json + data/market_data via alpha.daily_runner.
-    """
-
     def alpha_analyst_node(state: Dict[str, Any]) -> Dict[str, Any]:
         ticker = str(state.get("company_of_interest", "")).upper().strip()
         trade_date = str(state.get("trade_date", ""))

@@ -1,7 +1,4 @@
-"""
-tradingagents/agents/managers/porfolio_manager.py
-"""
-from tradingagents.agents.utils.text_sanitize import sanitize_for_prompt
+from tradingagents.agents.text_sanitize import sanitize_for_prompt
 
 def create_portfolio_manager(llm):
     def portfolio_manager_node(state) -> dict:

@@ -1,8 +1,4 @@
-"""
-tradingagents/agents/researchers/bull_researcher.py
-"""
-
-from tradingagents.agents.utils.text_sanitize import sanitize_for_prompt
+from tradingagents.agents.text_sanitize import sanitize_for_prompt
 
 
 def create_bull_researcher(llm):
