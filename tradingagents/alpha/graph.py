@@ -1,5 +1,6 @@
 """Đồ thị LangGraph của Alpha-GPT."""
 
+import asyncio
 import logging
 from typing import Literal
 
@@ -11,21 +12,27 @@ from tradingagents.alpha.agents.backtest_agent import backtest_agent
 from tradingagents.alpha.agents.gp_agent import gp_agent
 from tradingagents.alpha.agents.hypothesis_agent import hypothesis_agent
 from tradingagents.alpha.agents.persist_agent import persist_agent
-from tradingagents.alpha.config import DEFAULT_CONFIG
-from tradingagents.alpha.engine.dataset import load_multi_stock
-from tradingagents.alpha.state import DATA_STORE, State
+from tradingagents.alpha.engine.backtester import Backtester
+from tradingagents.alpha.engine.dataset import load_panel
+from tradingagents.alpha.engine.expression import parse
+from tradingagents.alpha.signals import load_alpha_definitions
+from tradingagents.alpha.state import DATA_STORE, State, Workspace
 
 log = logging.getLogger(__name__)
 
 
+def _prepare_workspace() -> Workspace:
+    backtester = Backtester(load_panel())
+    log.info("[Dataset] %s", backtester.describe())
+    library = [parse(a["formula"]) for a in load_alpha_definitions()]
+    return Workspace(backtester, accepted=[backtester.development_excess(n) for n in library])
+
+
 async def data_injector(state: State, config) -> dict:
     """Nạp dữ liệu giá một lần cho cả lần chạy."""
-    thread_id = config.get("configurable", {}).get("thread_id", "default")
+    thread_id = config["configurable"]["thread_id"]
     if thread_id not in DATA_STORE:
-        DATA_STORE[thread_id] = load_multi_stock(
-            min_history_days=DEFAULT_CONFIG.min_history_days,
-            forward_horizon=DEFAULT_CONFIG.forward_return_horizon,
-        )
+        DATA_STORE[thread_id] = await asyncio.to_thread(_prepare_workspace)
     return {"thread_id": thread_id}
 
 

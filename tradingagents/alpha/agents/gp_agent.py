@@ -1,41 +1,25 @@
+import asyncio
 import logging
 from typing import Any, Dict
+
 from langchain_core.runnables import RunnableConfig
-from tradingagents.alpha.state import DATA_STORE, State
+
 from tradingagents.alpha.engine.gp_search import enhance_alpha
-from tradingagents.alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.state import DATA_STORE, State
 
 log = logging.getLogger(__name__)
 
 
 async def gp_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
-    thread_id = config.get("configurable", {}).get("thread_id", "default")
-    data = DATA_STORE.get(thread_id)
-    if data is None:
-        log.warning("[GP] No data in DATA_STORE, returning seeds as candidates")
-        return {"candidate_alphas": state.seed_alphas}
+    """Tinh chỉnh alpha seed trên train; alpha giống những gì đã có bị trừ điểm."""
+    workspace = DATA_STORE[config["configurable"]["thread_id"]]
+    backtester = workspace.backtester
+    log.info("[GP] Tinh chỉnh %d seed trên train (tới %s)",
+             len(state.seed_alphas), f"{backtester.train_end:%d/%m/%Y}")
 
-    df_by_ticker, forward_return = data
-
-    if not df_by_ticker:
-        return {"candidate_alphas": state.seed_alphas}
-
-    total_days = len(forward_return.index)
-    train_days = int(total_days * (1 - DEFAULT_CONFIG.test_ratio))
-
-    log.info(
-        f"[GP] Enhancing {len(state.seed_alphas)} seeds × "
-        f"{DEFAULT_CONFIG.gp_iterations} iterations "
-        f"trên {train_days}/{total_days} ngày dữ liệu"
+    candidates = await asyncio.to_thread(
+        enhance_alpha, state.seed_alphas, backtester.train_excess, workspace.accepted, backtester.config,
     )
-
-    candidates = enhance_alpha(
-        state.seed_alphas,
-        df_by_ticker,
-        forward_return,
-        n_iterations=DEFAULT_CONFIG.gp_iterations,
-    )
-
-    log.info(f"[GP] Done: produced {len(candidates)} candidates")
-
+    changed = sum(c.get("formula") != s.get("formula") for c, s in zip(candidates, state.seed_alphas))
+    log.info("[GP] Xong: đổi %d/%d công thức", changed, len(candidates))
     return {"candidate_alphas": candidates}

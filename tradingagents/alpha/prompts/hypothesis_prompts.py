@@ -16,9 +16,11 @@ Hãy phát triển một giả thuyết toàn diện. Vì đây là vòng lặp 
 {rag_examples}
 
 Ràng buộc bắt buộc:
-- Hypothesis PHẢI có thể implement bằng: open, close, high, low, volume, vwap, adv20, returns, rsi_14, macd, bb, sma_5/20, ema_10, obv, momentum_3/10
-- KHÔNG đề cập VIX, P/E ratio, earnings, fundamental data ngoài danh sách trên
-- Tập trung vào price-volume patterns
+- Hypothesis PHẢI có thể implement bằng: open, close, high, low, volume, vwap, adv20, returns, rsi_14, macd, bb, sma_5/20, ema_10, obv, momentum_3/10,
+  lợi suất đã loại thị trường (res_returns), lợi suất đã loại thị trường và ngành (ind_returns), so sánh trong cùng ngành
+- KHÔNG đề cập VIX, P/E ratio, earnings, khối ngoại, fundamental data ngoài danh sách trên
+- Hiện tượng phải kéo dài 20–60 phiên. Danh mục chỉ mua, không bán khống, mỗi vòng mua bán tốn khoảng 0,4% nên lướt vài ngày sẽ thua phí
+- Phải trả lời được: nhóm cổ phiếu nào NÊN MUA và vì sao sẽ hơn mặt bằng chung
 
 {output_format}
 """

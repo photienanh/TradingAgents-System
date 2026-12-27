@@ -40,17 +40,15 @@ def print_summary(state: dict) -> None:
 
     sota = state.get("sota_alphas", [])
     if sota:
-        print(f"\nTop {len(sota)} SOTA alphas:")
+        print(f"\n{len(sota)} alpha đạt chuẩn, đã lưu vào thư viện:")
         for a in sota:
-            ret = a.get("return_oos")
-            ret_str = f"{ret*100:+.1f}%/năm" if ret is not None else "N/A"
             print(
                 f"  {a.get('id','?')}\n"
-                f"  IC_OOS={a.get('ic_oos','N/A')}  "
-                f"Sharpe={a.get('sharpe_oos','N/A')}  "
-                f"Return={ret_str}\n"
+                f"  Validation: IR={a['ir_val']:+.2f}  vượt rổ={a['excess_return']:+.1%}/năm  "
+                f"sụt giảm={a['max_drawdown']:.0%}\n"
+                f"  Test      : IR={a['ir_test']:+.2f}  vượt rổ={a['excess_return_test']:+.1%}/năm\n"
                 f"  Description: {a.get('description','')}\n"
-                f"  Formula : {a.get('formula','')[:80]}\n"
+                f"  Formula : {a.get('formula','')}\n"
             )
     else:
         print("\nKhông tìm được alpha nào đạt ngưỡng.")

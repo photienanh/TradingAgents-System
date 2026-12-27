@@ -14,15 +14,18 @@ async def generate_trading_idea() -> str:
     llm = build_llm(temperature=0.9)
     prompt = """Bạn là chuyên gia phân tích định lượng thị trường chứng khoán Việt Nam (HOSE).
 
-Đề xuất MỘT trading idea ngắn gọn (tối đa 10 từ) mô tả một hiện tượng giá/khối lượng quan sát được.
+Đề xuất MỘT trading idea ngắn gọn (tối đa 15 từ) mô tả một hiện tượng giá/khối lượng quan sát được,
+kéo dài 20–60 phiên và cho biết nên MUA nhóm cổ phiếu nào.
 
-Ràng buộc dữ liệu — chỉ được dùng: open, high, low, close, vwap, volume, adv20, obv, returns, sma_5, sma_20, ema_10, rsi_14, macd, macd_signal, bb_upper/middle/lower, momentum_3/10.
+Danh mục chỉ mua, không bán khống, chịu phí giao dịch, nên tránh ý tưởng lướt sóng vài ngày.
+
+Ràng buộc dữ liệu — chỉ được dùng: open, high, low, close, vwap, volume, adv20, obv, returns, sma_5, sma_20, ema_10, rsi_14, macd, macd_signal, bb_upper/middle/lower, momentum_3/10, lợi suất đã loại thị trường và ngành.
 Không có: khối ngoại, fundamental, earnings, P/E, news, sentiment.
 
 Ví dụ hợp lệ:
-- Bứt phá Bollinger Band kèm khối lượng tăng đột biến
-- RSI phân kỳ với giá trong xu hướng ngắn hạn
-- Đảo chiều sau chuỗi nến doji khối lượng thấp
+- Mua cổ phiếu tăng đều, ít giật, sau khi loại ảnh hưởng thị trường
+- Mua cổ phiếu gần đỉnh một năm và mạnh hơn cả ngành
+- Mua cổ phiếu ít biến động đang bị thị trường bỏ quên
 
 Chỉ trả về tên idea, không giải thích."""
     response = await llm.ainvoke([{"role": "user", "content": prompt}])

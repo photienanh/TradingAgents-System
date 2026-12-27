@@ -26,7 +26,7 @@ async def persist_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
             sota_ids=[a.get("id") for a in sota],
         )
         log.info(
-            "[Persist] Đã lưu vòng %s (hypothesis_id=%s, %d SOTA alphas)",
+            "[Persist] Đã lưu vòng %s (hypothesis_id=%s, %d alpha đạt chuẩn)",
             state.iteration, hypothesis_id, len(sota),
         )
     except Exception as exc:

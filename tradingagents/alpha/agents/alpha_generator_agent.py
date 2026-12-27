@@ -16,8 +16,6 @@ from tradingagents.alpha.config import DEFAULT_CONFIG
 from tradingagents.llm.providers import build_llm
 
 log = logging.getLogger(__name__)
-NUM_FACTORS_INITIAL    = 5
-NUM_FACTORS_REFINEMENT = 3
 
 
 def _get_fallback_alphas(n: int) -> List[Dict]:
@@ -44,7 +42,7 @@ def _format_rag_examples(alphas: list) -> str:
     for a in alphas:
         lines.append(
             f"- {a['id']}: {a.get('description', '')[:80]}\n"
-            f"  formula: `{a.get('formula', '')[:100]}`"
+            f"  formula: `{a.get('formula', '')}`"
         )
     return "\n".join(lines)
 
@@ -62,7 +60,7 @@ async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[st
     if is_first:
         prompt = ALPHA_INITIAL_PROMPT.format(
             hypothesis=state.hypothesis,
-            num_factors=NUM_FACTORS_INITIAL,
+            num_factors=DEFAULT_CONFIG.num_seeds_initial,
             data_fields=DATA_FIELDS_BLOCK,
             operators=OPERATOR_SIGNATURES,
             rag_examples=rag_block,
@@ -83,11 +81,8 @@ async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[st
         eval_map = {a["id"]: a for a in state.evaluated_alphas}
         for a in weak_seeds:
             eval_data = eval_map.get(a["id"], {})
-            a.setdefault("ic_oos", eval_data.get("ic_oos"))
-            a.setdefault("return_oos", eval_data.get("return_oos"))
-            a.setdefault("sharpe_oos", eval_data.get("sharpe_oos"))
-            a.setdefault("weak_reason", eval_data.get("weak_reason"))
-            a.setdefault("error", eval_data.get("error"))
+            for key in ("ir_train", "ir_val", "excess_return", "turnover", "weak_reason", "error"):
+                a.setdefault(key, eval_data.get(key))
 
         weak_text = "\n".join(
             _format_alpha_for_prompt(a, show_reason=True) for a in weak_seeds
@@ -96,7 +91,7 @@ async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[st
             _format_alpha_for_prompt(a, show_reason=False) for a in good_seeds
         ) or "Chưa có"
 
-        num_to_generate = max(len(weak_ids), NUM_FACTORS_REFINEMENT)
+        num_to_generate = DEFAULT_CONFIG.num_seeds_refinement
 
         prompt = ALPHA_ITERATION_PROMPT.format(
             hypothesis=state.hypothesis,
@@ -122,7 +117,7 @@ async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[st
         log.info(f"[AlphaGenerator] Generated {len(alphas)} seed alphas")
     except Exception as e:
         log.warning(f"[AlphaGenerator] LLM failed: {e}, using fallbacks from KB")
-        n = NUM_FACTORS_INITIAL if is_first else NUM_FACTORS_REFINEMENT
+        n = DEFAULT_CONFIG.num_seeds_initial if is_first else DEFAULT_CONFIG.num_seeds_refinement
         alphas = _get_fallback_alphas(n)
 
     # Force unique ID theo iteration để tránh trùng ID giữa các round
@@ -145,20 +140,19 @@ async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[st
 
 
 def _format_alpha_for_prompt(a: dict, show_reason: bool) -> str:
-    ic  = a.get("ic_oos")
-    ret = a.get("return_oos")
-    sh  = a.get("sharpe_oos")
-
     metrics = []
-    if ic  is not None: metrics.append(f"IC_OOS={ic:+.4f}")
-    if ret is not None: metrics.append(f"Return={ret*100:+.1f}%")
-    if sh  is not None: metrics.append(f"Sharpe={sh:+.3f}")
+    for key, label, fmt in (
+        ("ir_val", "IR", "+.2f"), ("excess_return", "vượt rổ/năm", "+.1%"),
+        ("ir_train", "IR train", "+.2f"), ("turnover", "vòng quay/phiên", ".1%"),
+    ):
+        if a.get(key) is not None:
+            metrics.append(f"{label}={a[key]:{fmt}}")
 
-    line = f"- {a.get('id','?')}: {a.get('description','')[:60]}"
+    line = f"- {a.get('id','?')}: {a.get('description','')[:80]}\n  {a.get('formula','')}"
     if metrics:
         line += f" | {' '.join(metrics)}"
     if show_reason and a.get("weak_reason"):
         line += f"\n  Lý do yếu: {a.get('weak_reason','')}"
     elif show_reason and a.get("error"):
-        line += f"\n  Lỗi: {a.get('error','')[:60]}"
+        line += f"\n  Lỗi: {a.get('error','')}"
     return line
