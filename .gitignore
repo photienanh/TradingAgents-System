@@ -11,8 +11,12 @@ eval_data/
 .env
 /test
 *.ipynb
-app/data/
+/app/
+/data/
+.pytest_cache/
 *.json
 *main_mock.py
 *.db
 *.faiss
+*.db-wal
+*.db-shm

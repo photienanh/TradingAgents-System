@@ -1,0 +1,24 @@
+# Chỉ chạy database. Ứng dụng chạy trên máy: xem Makefile.
+name: tradingagents
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-tradingagents}
+      POSTGRES_USER: ${POSTGRES_USER:-tradingagents}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?chưa có trong .env, hãy chạy make db}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      # Qua TCP: lúc khởi tạo lần đầu, Postgres tạm chỉ mở unix socket
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  db_data:

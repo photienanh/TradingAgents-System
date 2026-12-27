@@ -1,4 +1,3 @@
---extra-index-url https://vnstocks.com/api/simple
 --extra-index-url https://download.pytorch.org/whl/cpu
 
 # LLM & Agents
@@ -7,23 +6,22 @@ langchain-openai==1.7.0
 langgraph==1.2.14
 
 # Data
-# vnstock_ezchart (required by vnstock 4.0.3) is not compatible with
-# pandas 3.x / numpy 2.3+.
 pandas==2.3.3
 numpy==2.2.6
 yfinance==1.7.0
-# vnstock 4.0.3 (pin the release commit because its PyPI files are quarantined)
-vnstock @ git+https://github.com/thinh-vu/vnstock.git@5bf05e3e494b1d109750c143e964945ed7be3f7d
+# vnstock không nằm ở đây: thế hệ 4 không còn cài mới được từ 10/11/2026
 stockstats==0.6.9
 feedparser==6.0.14
 requests==2.34.2
 beautifulsoup4==4.15.0
 python-dateutil==2.9.0.post0
 
-# Vector search / RAG
+# Database
+psycopg[binary,pool]==3.3.11
+
+# Embedding cho RAG
 torch==2.14.1+cpu
 sentence-transformers==6.1.0
-faiss-cpu==1.15.1
 
 # Web app
 fastapi==0.143.0
@@ -33,3 +31,6 @@ python-multipart==0.0.32
 
 # Utils
 python-dotenv==1.2.4
+
+# Test
+pytest==9.2.0
