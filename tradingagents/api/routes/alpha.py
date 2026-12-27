@@ -10,6 +10,7 @@ from typing import Any, Dict
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tradingagents.alpha.config import METRIC_VERSION
 from tradingagents.alpha.pipeline import run_pipeline
 from tradingagents.alpha.signals import safe_float
 from tradingagents.database.repositories import alphas as alphas_repo
@@ -20,7 +21,7 @@ router = APIRouter(prefix="/api/alpha", tags=["alpha"])
 
 @router.get("/library")
 async def alpha_library_list() -> Dict[str, Any]:
-    """Trả về toàn bộ alpha trong thư viện, sort by ic_oos desc."""
+    """Trả về toàn bộ alpha trong thư viện, IR cao trước; alpha chấm bằng thước đo cũ ở cuối."""
     alphas = alphas_repo.list_library()
  
     rows = []
@@ -32,13 +33,14 @@ async def alpha_library_list() -> Dict[str, Any]:
             "id":          str(a.get("id", "")),
             "description": description,
             "formula":     str(a.get("formula", "")),
-            "ic_oos":      safe_float(a.get("ic_oos")),
-            "sharpe_oos":  safe_float(a.get("sharpe_oos")),
-            "return_oos":  safe_float(a.get("return_oos")),
             "hypothesis":  str(a.get("hypothesis", "")),
+            "outdated":    a.get("metric_version") != METRIC_VERSION,
+            **{k: safe_float(a.get(k)) for k in (
+                "ir_val", "excess_return", "max_drawdown", "ir_test", "ir_train",
+            )},
         })
  
-    rows.sort(key=lambda x: (x["ic_oos"] or 0), reverse=True)
+    rows.sort(key=lambda x: (x["ir_val"] is not None, x["ir_val"] or 0), reverse=True)
     return {
         "total": len(rows),
         "alphas": rows,
@@ -66,7 +68,11 @@ async def alpha_refresh(force: bool = Query(default=True)):
 async def alpha_signals_all(limit: int = Query(default=0, ge=0)):
     signals = get_all_signals(limit=limit if limit > 0 else None)
     status  = get_status()
-    rows = sorted(signals.values(), key=lambda x: (x.get("signal_today") or 0), reverse=True)
+    rows = sorted(
+        signals.values(),
+        key=lambda x: (x.get("signal_today") is not None, x.get("signal_today") or 0),
+        reverse=True,
+    )
     return {
         "total":       len(rows),
         "as_of":       status.get("last_run_at"),
@@ -152,20 +158,16 @@ async def _pipeline_sse_generator(idea: str, iterations: int):
  
     # Send final result summary
     sota = result_holder.get("sota", [])
-    summary_lines = [f"=== Pipeline hoàn tất: {len(sota)} SOTA alphas ==="]
+    summary_lines = [f"=== Pipeline hoàn tất: {len(sota)} alpha đạt chuẩn ==="]
     for a in sota:
-        ic  = a.get("ic_oos")
-        sh  = a.get("sharpe_oos")
-        ret = a.get("return_oos")
         summary_lines.append(
             f"  [{a.get('id','?')}] {a.get('description','')[:60]}"
         )
         summary_lines.append(
-            f"    IC={f'{ic:+.4f}' if ic is not None else 'N/A'}"
-            f"  Sharpe={f'{sh:+.3f}' if sh is not None else 'N/A'}"
-            f"  Return={f'{ret*100:+.1f}%' if ret is not None else 'N/A'}"
+            f"    IR={a['ir_val']:+.2f}  Vượt rổ={a['excess_return']:+.1%}/năm"
+            f"  Sụt giảm={a['max_drawdown']:.0%}  IR test={a['ir_test']:+.2f}"
         )
-        summary_lines.append(f"    formula: {a.get('formula','')[:80]}")
+        summary_lines.append(f"    formula: {a.get('formula','')}")
  
     for line in summary_lines:
         yield f"data: {line}\n\n"

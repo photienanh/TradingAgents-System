@@ -15,30 +15,31 @@ export async function loadAlphaLibrary(forceReload = false) {
     const stats     = document.getElementById('alpha-library-stats');
     if (!container) return;
 
-    container.innerHTML = '<tr><td colspan="6" class="alpha-loading">Đang tải...</td></tr>';
+    container.innerHTML = '<tr><td colspan="8" class="alpha-loading">Đang tải...</td></tr>';
     try {
         const res  = await fetch('/api/alpha/library');
         const data = await res.json();
 
-        stats.textContent = `${data.total} alpha • sorted by IC`;
+        stats.textContent = `${data.total} alpha • sorted by IR`;
         if (!data.alphas || data.alphas.length === 0) {
-            container.innerHTML = '<tr><td colspan="6" class="alpha-loading">Chưa có alpha nào trong library.</td></tr>';
+            container.innerHTML = '<tr><td colspan="8" class="alpha-loading">Chưa có alpha nào đạt chuẩn.</td></tr>';
             return;
         }
 
         container.innerHTML = data.alphas.map((a, i) => {
-            const ic     = a.ic_oos   != null ? a.ic_oos.toFixed(4)       : '—';
-            const sh     = a.sharpe_oos != null ? a.sharpe_oos.toFixed(3) : '—';
-            const ret    = a.return_oos != null ? (a.return_oos * 100).toFixed(1) + '%' : '—';
-            const icCls  = a.ic_oos != null && a.ic_oos > 0 ? 'metric-pos' : 'metric-neg';
+            const num    = v => v != null ? v.toFixed(2) : '—';
+            const pct    = v => v != null ? (v * 100).toFixed(1) + '%' : '—';
+            const irCls  = a.ir_val == null ? '' : a.ir_val > 0 ? 'metric-pos' : 'metric-neg';
+            const note   = a.outdated ? ' <em>(thước đo cũ, không dùng để tính tín hiệu)</em>' : '';
             return `
             <tr class="alpha-row" title="${escHtml(a.formula)}">
                 <td class="alpha-rank">#${i + 1}</td>
                 <td class="alpha-id"><code>${escHtml(a.id)}</code></td>
-                <td class="alpha-desc">${escHtml(a.description || '—')}</td>
-                <td class="alpha-metric ${icCls}">${ic}</td>
-                <td class="alpha-metric">${sh}</td>
-                <td class="alpha-metric">${ret}</td>
+                <td class="alpha-desc">${escHtml(a.description || '—')}${note}</td>
+                <td class="alpha-metric ${irCls}">${num(a.ir_val)}</td>
+                <td class="alpha-metric">${pct(a.excess_return)}</td>
+                <td class="alpha-metric">${pct(a.max_drawdown)}</td>
+                <td class="alpha-metric">${num(a.ir_test)}</td>
                 <td class="alpha-metric" style="width:36px;text-align:center;">
                     <button class="alpha-delete-btn" title="Delete this alpha" onclick="window._deleteAlpha('${escHtml(a.id)}')">
                         <i class="fa-solid fa-trash-can"></i>
@@ -46,13 +47,13 @@ export async function loadAlphaLibrary(forceReload = false) {
                 </td>
             </tr>
             <tr class="alpha-expr-row">
-                <td colspan="7"><code class="alpha-expr-code">${escHtml(a.formula)}</code></td>
+                <td colspan="8"><code class="alpha-expr-code">${escHtml(a.formula)}</code></td>
             </tr>`;
         }).join('');
 
         _libraryLoaded = true;
     } catch (err) {
-        container.innerHTML = `<tr><td colspan="6" class="alpha-loading alpha-error">Lỗi: ${err.message}</td></tr>`;
+        container.innerHTML = `<tr><td colspan="8" class="alpha-loading alpha-error">Lỗi: ${err.message}</td></tr>`;
     }
 }
 
@@ -212,21 +213,23 @@ export async function loadAlphaSignals(forceReload = false) {
     const asofEl = document.getElementById('alpha-signals-asof');
     if (!body) return;
 
-    body.innerHTML = '<tr><td colspan="8" class="alpha-loading">Đang tải...</td></tr>';
+    body.innerHTML = '<tr><td colspan="5" class="alpha-loading">Đang tải...</td></tr>';
     try {
         const res  = await fetch('/api/alpha/signals');
         const data = await res.json();
         _signalsData   = data.signals || [];
         _signalsLoaded = true;
 
-        if (stats) stats.textContent = `${data.total} mã`;
+        // Không mã nào có tín hiệu (thường do thư viện trống): nói rõ lý do ngay trên đầu bảng
+        const reason = _signalsData.some(s => s.enabled) ? '' : (_signalsData[0]?.reason || '');
+        if (stats) stats.textContent = `${data.total} mã${reason ? ' • ' + reason : ''}`;
         if (asofEl && data.last_run_day) {
             const t = data.as_of ? new Date(data.as_of).toLocaleTimeString('vi-VN') : '';
             asofEl.textContent = `as of ${data.last_run_day}${t ? ' ' + t : ''}`;
         }
         _renderSignals();
     } catch (err) {
-        body.innerHTML = `<tr><td colspan="8" class="alpha-loading alpha-error">Lỗi: ${err.message}</td></tr>`;
+        body.innerHTML = `<tr><td colspan="5" class="alpha-loading alpha-error">Lỗi: ${err.message}</td></tr>`;
     }
 }
 
@@ -280,11 +283,11 @@ function _renderSignals() {
     }
 
     body.innerHTML = filtered.map((s, i) => {
-        const sig    = s.signal_today != null ? s.signal_today.toFixed(4) : '—';
+        const sig    = s.percentile != null ? Math.round(s.percentile * 100) + '%' : '—';
         const asof   = s.as_of ? s.as_of.slice(0, 10) : '—';
-        const sideKey = (s.side || 'neutral').replace(/ /g, '-');
+        const sideKey = s.side || 'neutral';
         const sigCls  = s.signal_today > 0 ? 'metric-pos' : s.signal_today < 0 ? 'metric-neg' : '';
-        return `<tr>
+        return `<tr title="${escHtml(s.reason || '')}">
             <td class="alpha-rank">${i + 1}</td>
             <td style="font-weight:700;font-family:'JetBrains Mono',monospace;font-size:0.82rem;">${escHtml(s.ticker)}</td>
             <td class="alpha-metric ${sigCls}" style="text-align:center;">${sig}</td>

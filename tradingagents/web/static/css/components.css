@@ -789,8 +789,7 @@ code.alpha-expr-code {
     text-transform: uppercase;
     letter-spacing: 0.03em;
 }
-.side-long         { background: rgba(16,185,129,0.15); color: #059669; }
-.side-slightly-long { background: rgba(16,185,129,0.08); color: #34d399; }
-.side-short        { background: rgba(239,68,68,0.15);  color: #dc2626; }
-.side-slightly-short { background: rgba(239,68,68,0.08); color: #f87171; }
+.side-buy          { background: rgba(16,185,129,0.15); color: #059669; }
+.side-hold         { background: rgba(16,185,129,0.08); color: #34d399; }
+.side-avoid        { background: rgba(239,68,68,0.08);  color: #f87171; }
 .side-neutral      { background: rgba(156,163,175,0.15); color: #6b7280; }
