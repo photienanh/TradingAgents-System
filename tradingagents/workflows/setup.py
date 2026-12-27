@@ -1,9 +1,5 @@
-"""
-tradingagents/graph/setup.py
-"""
-
 from typing import Dict, Any
-from langchain_openai import ChatOpenAI
+from langchain_core.runnables import Runnable
 from langgraph.graph import END, StateGraph, START
 from langgraph.prebuilt import ToolNode
 
@@ -23,20 +19,18 @@ from tradingagents.agents import (
     create_trader,
 )
 from tradingagents.agents.analysts.alpha_analyst import create_alpha_analyst
-from tradingagents.agents.utils.agent_states import AgentState
-from tradingagents.graph.conditional_logic import ConditionalLogic
+from tradingagents.agents.state import AgentState
+from tradingagents.workflows.conditional_logic import ConditionalLogic
 
 
 class GraphSetup:
     def __init__(
         self,
-        quick_thinking_llm: ChatOpenAI,
-        deep_thinking_llm: ChatOpenAI,
+        llm: Runnable,
         tool_nodes: Dict[str, ToolNode],
         conditional_logic: ConditionalLogic,
     ):
-        self.quick_thinking_llm  = quick_thinking_llm
-        self.deep_thinking_llm   = deep_thinking_llm
+        self.llm                 = llm
         self.tool_nodes          = tool_nodes
         self.conditional_logic   = conditional_logic
 
@@ -46,9 +40,6 @@ class GraphSetup:
 
         use_alpha            = "alpha" in selected_analysts
         qualitative_analysts = [k for k in selected_analysts if k != "alpha"]
-
-        if not qualitative_analysts:
-            raise ValueError("Phải chọn ít nhất một analyst định tính (market/social/news/fundamentals).")
 
         # ── Analyst map ────────────────────────────────────────────────
         ANALYST_MAP = {
@@ -72,18 +63,18 @@ class GraphSetup:
 
         for key in qualitative_analysts:
             factory, label     = ANALYST_MAP[key]
-            analyst_nodes[key] = (factory(self.quick_thinking_llm), label)
+            analyst_nodes[key] = (factory(self.llm), label)
             delete_nodes[key]  = create_msg_delete()
             tool_node_map[key] = self.tool_nodes[key]
 
-        bull_researcher_node  = create_bull_researcher(self.quick_thinking_llm)
-        bear_researcher_node  = create_bear_researcher(self.quick_thinking_llm)
-        research_manager_node = create_research_manager(self.deep_thinking_llm)
-        trader_node           = create_trader(self.quick_thinking_llm)
-        risky_analyst         = create_risky_debator(self.quick_thinking_llm)
-        neutral_analyst       = create_neutral_debator(self.quick_thinking_llm)
-        safe_analyst          = create_safe_debator(self.quick_thinking_llm)
-        risk_manager_node     = create_portfolio_manager(self.deep_thinking_llm)
+        bull_researcher_node  = create_bull_researcher(self.llm)
+        bear_researcher_node  = create_bear_researcher(self.llm)
+        research_manager_node = create_research_manager(self.llm)
+        trader_node           = create_trader(self.llm)
+        risky_analyst         = create_risky_debator(self.llm)
+        neutral_analyst       = create_neutral_debator(self.llm)
+        safe_analyst          = create_safe_debator(self.llm)
+        risk_manager_node     = create_portfolio_manager(self.llm)
 
         # ── Build graph ────────────────────────────────────────────────
         workflow = StateGraph(AgentState)
@@ -96,7 +87,7 @@ class GraphSetup:
 
         # Đăng ký Alpha node chỉ khi được chọn
         if use_alpha:
-            alpha_node = create_alpha_analyst(llm=self.quick_thinking_llm)
+            alpha_node = create_alpha_analyst(llm=self.llm)
             workflow.add_node("Alpha Analyst", alpha_node)
 
         # Đăng ký downstream nodes
@@ -110,7 +101,7 @@ class GraphSetup:
         workflow.add_node("Risk Judge",       risk_manager_node)
 
         # ── Edges: Analyst chain ───────────────────────────────────────
-        first_label = analyst_nodes[qualitative_analysts[0]][1]
+        first_label = analyst_nodes[qualitative_analysts[0]][1] if qualitative_analysts else "Alpha Analyst"
         workflow.add_edge(START, first_label)
 
         for i, key in enumerate(qualitative_analysts):

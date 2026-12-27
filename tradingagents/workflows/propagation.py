@@ -1,9 +1,5 @@
-"""
-tradingagents/graph/propagation.py
-"""
-
 from typing import Dict, Any
-from tradingagents.agents.utils.agent_states import AgentState, InvestDebateState, RiskDebateState
+from tradingagents.agents.state import AgentState, InvestDebateState, RiskDebateState
 
 
 class Propagator:
