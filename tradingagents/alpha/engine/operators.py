@@ -1,330 +1,362 @@
 """
-Tất cả operators cho alpha fomulas.
-Tên hàm được dùng trực tiếp trong exec() của evaluator.
+Tất cả operators cho alpha formulas. Mọi toán hạng là bảng ngày × mã (DataFrame).
+
+- ts_*      : theo thời gian, từng mã riêng; chỉ nhìn về quá khứ.
+- rank, ... : so sánh giữa các mã trong cùng một ngày.
+- grouped_* : so sánh giữa các mã cùng ngành trong cùng một ngày.
+
+Hai nhóm sau cần biết nhóm mã thanh khoản (`universe`) và ngành (`industry`); evaluator tự truyền vào.
+Cửa sổ thời gian chấp nhận thiếu tối đa 20% số phiên.
 """
+from typing import Callable, Optional
+
 import numpy as np
 import pandas as pd
-from typing import Optional
+
+Frame = pd.DataFrame
+
+# Toán tử cần evaluator truyền thêm universe / industry
+CROSS_SECTIONAL = {
+    "rank", "cs_rank", "normed_rank", "rank_centered", "zscore_scale", "winsorize_scale", "scale",
+    "normed_rank_diff",
+}
+GROUPED = {
+    "indneutralize", "grouped_mean", "grouped_std", "grouped_max", "grouped_min", "grouped_sum",
+    "grouped_demean", "grouped_zscore_scale", "grouped_winsorize_scale",
+}
+
+
+def _roll(x: Frame, window: int, least: int = 1):
+    return x.rolling(window, min_periods=min(window, max(least, int(window * 0.8))))
+
+
+def _clean(x: Frame) -> Frame:
+    return x.replace([np.inf, -np.inf], np.nan)
+
+
+def _weighted(x: Frame, weights: np.ndarray) -> Frame:
+    """Tổng có trọng số trong cửa sổ; weights[-1] ứng với phiên hiện tại."""
+    values = x.to_numpy(dtype=float)
+    out = np.full_like(values, np.nan)
+    n = len(weights)
+    if len(values) >= n:
+        total = np.zeros((len(values) - n + 1, values.shape[1]))
+        for i, w in enumerate(weights):
+            total += w * values[i:len(values) - n + 1 + i]
+        out[n - 1:] = total
+    return pd.DataFrame(out, x.index, x.columns)
+
+
+def _arg_extreme(x: Frame, window: int, better: Callable) -> Frame:
+    """Vị trí của cực trị trong cửa sổ: 0 = cũ nhất, window-1 = phiên hiện tại."""
+    values = x.to_numpy(dtype=float)
+    out = np.full_like(values, np.nan)
+    if len(values) >= window:
+        m = len(values) - window + 1
+        best, position = values[:m].copy(), np.zeros((m, values.shape[1]))
+        for i in range(1, window):
+            current = values[i:m + i]
+            hit = better(current, best)
+            best = np.where(hit, current, best)
+            position[hit] = i
+        missing = np.isnan(values).astype(int).cumsum(axis=0)
+        holes = missing[window - 1:] - np.vstack([np.zeros((1, values.shape[1]), int), missing[:m - 1]])
+        position[holes > 0] = np.nan
+        out[window - 1:] = position
+    return pd.DataFrame(out, x.index, x.columns)
 
 
 # ── Time-series ───────────────────────────────────────────────────────
 
-def shift(series: pd.Series, period: int) -> pd.Series:
+def shift(series: Frame, period: int) -> Frame:
     return series.shift(period)
 
-def delay(series: pd.Series, period: int) -> pd.Series:
+def delay(series: Frame, period: int) -> Frame:
     """Alias của shift — theo notation trong Kakushadze paper."""
     return series.shift(period)
 
-def ts_corr(s1: pd.Series, s2: pd.Series, window: int) -> pd.Series:
-    return s1.rolling(window).corr(s2)
+def ts_corr(s1: Frame, s2: Frame, window: int) -> Frame:
+    return _clean(_roll(s1, window, 3).corr(s2))
 
-def correlation(s1: pd.Series, s2: pd.Series, window: int) -> pd.Series:
+def correlation(s1: Frame, s2: Frame, window: int) -> Frame:
     """Alias ts_corr — theo Kakushadze."""
-    return s1.rolling(window).corr(s2)
+    return ts_corr(s1, s2, window)
 
-def ts_cov(s1: pd.Series, s2: pd.Series, window: int) -> pd.Series:
-    return s1.rolling(window).cov(s2)
+def ts_cov(s1: Frame, s2: Frame, window: int) -> Frame:
+    return _roll(s1, window, 3).cov(s2)
 
-def covariance(s1: pd.Series, s2: pd.Series, window: int) -> pd.Series:
+def covariance(s1: Frame, s2: Frame, window: int) -> Frame:
     """Alias ts_cov — theo Kakushadze."""
-    return s1.rolling(window).cov(s2)
+    return ts_cov(s1, s2, window)
 
-def ts_mean(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).mean()
+def ts_mean(series: Frame, window: int) -> Frame:
+    return _roll(series, window).mean()
 
-def ts_std(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).std()
+def ts_std(series: Frame, window: int) -> Frame:
+    return _roll(series, window, 2).std()
 
-def stddev(series: pd.Series, window: int) -> pd.Series:
+def stddev(series: Frame, window: int) -> Frame:
     """Alias ts_std — theo Kakushadze."""
-    return series.rolling(window).std()
+    return ts_std(series, window)
 
-def ts_sum(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).sum()
+def ts_sum(series: Frame, window: int) -> Frame:
+    return _roll(series, window).sum()
 
-def sum_op(series: pd.Series, window: int) -> pd.Series:
+def sum_op(series: Frame, window: int) -> Frame:
     """Alias ts_sum — theo Kakushadze (tránh xung đột với builtin sum)."""
-    return series.rolling(window).sum()
+    return ts_sum(series, window)
 
-def ts_product(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).apply(np.prod, raw=True)
+def ts_product(series: Frame, window: int) -> Frame:
+    values = series.to_numpy(dtype=float)
+    out = np.full_like(values, np.nan)
+    if len(values) >= window:
+        m = len(values) - window + 1
+        total = np.ones((m, values.shape[1]))
+        for i in range(window):
+            total *= values[i:m + i]
+        out[window - 1:] = total
+    return pd.DataFrame(out, series.index, series.columns)
 
-def product(series: pd.Series, window: int) -> pd.Series:
+def product(series: Frame, window: int) -> Frame:
     """Alias ts_product."""
-    return series.rolling(window).apply(np.prod, raw=True)
+    return ts_product(series, window)
 
-def ts_min(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).min()
+def ts_min(series: Frame, window: int) -> Frame:
+    return _roll(series, window).min()
 
-def ts_max(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).max()
+def ts_max(series: Frame, window: int) -> Frame:
+    return _roll(series, window).max()
 
-def ts_argmax(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).apply(np.argmax, raw=True)
+def ts_argmax(series: Frame, window: int) -> Frame:
+    return _arg_extreme(series, window, np.greater)
 
-def ts_argmin(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).apply(np.argmin, raw=True)
+def ts_argmin(series: Frame, window: int) -> Frame:
+    return _arg_extreme(series, window, np.less)
 
-def ts_argmaxmin_diff(series: pd.Series, window: int) -> pd.Series:
+def ts_argmaxmin_diff(series: Frame, window: int) -> Frame:
     return ts_argmax(series, window) - ts_argmin(series, window)
 
-def ts_max_diff(series: pd.Series, window: int) -> pd.Series:
+def ts_max_diff(series: Frame, window: int) -> Frame:
     return series - ts_max(series, window)
 
-def ts_min_diff(series: pd.Series, window: int) -> pd.Series:
+def ts_min_diff(series: Frame, window: int) -> Frame:
     return series - ts_min(series, window)
 
-def ts_median(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).median()
+def ts_median(series: Frame, window: int) -> Frame:
+    return _roll(series, window).median()
 
-def ts_rank(series: pd.Series, window: int) -> pd.Series:
-    """Time-series rank: vị trí của giá trị hiện tại trong window, normalize về [0,1]."""
-    def _rank_last(x: np.ndarray) -> float:
-        n = len(x)
-        if n <= 1:
-            return 0.5
-        return float((x[:-1] < x[-1]).sum()) / (n - 1)
-    return series.rolling(window).apply(_rank_last, raw=True)
+def ts_rank(series: Frame, window: int) -> Frame:
+    """Hạng của giá trị hiện tại trong cửa sổ của chính mã đó, (0, 1]."""
+    return _roll(series, window, 2).rank(pct=True)
 
-def ts_zscore_scale(series: pd.Series, window: int) -> pd.Series:
-    mu  = series.rolling(window).mean()
-    std = series.rolling(window).std()
-    return (series - mu) / (std + 1e-9)
+def rank_ts(series: Frame, window: int = 250) -> Frame:
+    """Alias của ts_rank."""
+    return ts_rank(series, window)
 
-def ts_maxmin_scale(series: pd.Series, window: int) -> pd.Series:
-    mn = series.rolling(window).min()
-    mx = series.rolling(window).max()
-    return (series - mn) / (mx - mn + 1e-9)
+def ts_zscore_scale(series: Frame, window: int) -> Frame:
+    r = _roll(series, window, 2)
+    return _clean((series - r.mean()) / r.std())
 
-def ts_skew(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).skew()
+def ts_maxmin_scale(series: Frame, window: int) -> Frame:
+    low, high = ts_min(series, window), ts_max(series, window)
+    return _clean((series - low) / (high - low))
 
-def ts_kurt(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).kurt()
+def ts_skew(series: Frame, window: int) -> Frame:
+    return _roll(series, window, 3).skew()
 
-def ts_delta(series: pd.Series, period: int) -> pd.Series:
+def ts_kurt(series: Frame, window: int) -> Frame:
+    return _roll(series, window, 4).kurt()
+
+def ts_delta(series: Frame, period: int) -> Frame:
     return series.diff(period)
 
-def delta(series: pd.Series, period: int) -> pd.Series:
+def delta(series: Frame, period: int) -> Frame:
     """Alias ts_delta — theo Kakushadze."""
     return series.diff(period)
 
-def ts_delta_ratio(series: pd.Series, period: int) -> pd.Series:
-    prev = series.shift(period)
-    return (series - prev) / (prev.abs() + 1e-9)
+def ts_delta_ratio(series: Frame, period: int) -> Frame:
+    previous = series.shift(period)
+    return _clean((series - previous) / previous.abs())
 
-def ts_ir(series: pd.Series, window: int) -> pd.Series:
-    ret = series.pct_change()
-    return ret.rolling(window).mean() / (ret.rolling(window).std() + 1e-9)
+def ts_ir(series: Frame, window: int) -> Frame:
+    """Trung bình / độ lệch chuẩn của chính chuỗi trong cửa sổ."""
+    r = _roll(series, window, 2)
+    return _clean(r.mean() / r.std())
 
-def ts_decayed_linear(series: pd.Series, window: int) -> pd.Series:
+def ts_decayed_linear(series: Frame, window: int) -> Frame:
     weights = np.arange(1, window + 1, dtype=float)
-    weights /= weights.sum()
-    return series.rolling(window).apply(
-        lambda x: (x * weights[-len(x):]).sum(), raw=True
-    )
+    return _weighted(series, weights / weights.sum())
 
-def decay_linear(series: pd.Series, window: int) -> pd.Series:
+def decay_linear(series: Frame, window: int) -> Frame:
     """Alias ts_decayed_linear — theo Kakushadze."""
     return ts_decayed_linear(series, window)
 
-def ts_ema(series: pd.Series, span: int, alpha: Optional[float] = None) -> pd.Series:
-    """
-    Exponential moving average.
-    - Nếu alpha được cung cấp: dùng alpha trực tiếp làm smoothing factor (0 < alpha <= 1)
-    - Nếu không: tính từ span theo công thức alpha = 2/(span+1)
-    """
-    if alpha is not None:
-        return series.ewm(alpha=float(alpha), adjust=False).mean()
-    return series.ewm(span=int(span), adjust=False).mean()
+def ts_ema(series: Frame, span: int) -> Frame:
+    return series.ewm(span=int(span), min_periods=max(1, int(span * 0.8))).mean()
 
-def ts_percentile(series: pd.Series, window: int, pct: float = 0.5) -> pd.Series:
-    return series.rolling(window).quantile(pct)
+def ts_percentile(series: Frame, window: int, pct: float = 0.5) -> Frame:
+    return _roll(series, window).quantile(pct)
 
-def ts_linear_reg(series: pd.Series, window: int) -> pd.Series:
-    def _slope(x):
-        if len(x) < 2:
-            return np.nan
-        t = np.arange(len(x), dtype=float)
-        slope, _ = np.polyfit(t, x, 1)
-        return slope
-    return series.rolling(window).apply(_slope, raw=True)
+def ts_linear_reg(series: Frame, window: int) -> Frame:
+    """Độ dốc hồi quy theo thời gian."""
+    t = np.arange(window, dtype=float) - (window - 1) / 2
+    return _weighted(series, t / (t ** 2).sum())
 
 
 # ── Cross-sectional ───────────────────────────────────────────────────
 
-def rank(series: pd.Series) -> pd.Series:
-    """
-    TIME-SERIES percentile rank theo expanding window.
+def _in(series: Frame, universe: Optional[Frame]) -> Frame:
+    return series if universe is None else series.where(universe)
 
-    LƯU Ý QUAN TRỌNG: Đây KHÔNG phải cross-sectional rank như định nghĩa
-    trong Kakushadze (2016). Do pipeline evaluate per-ticker, rank() ở đây
-    trả về percentile của giá trị hiện tại trong lịch sử của chính ticker đó.
+def rank(series: Frame, *, universe=None) -> Frame:
+    """Hạng giữa các mã trong ngày, (0, 1]."""
+    return _in(series, universe).rank(axis=1, pct=True)
 
-    Để dùng time-series rank với rolling window cụ thể, dùng ts_rank(s, window).
-    """
-    return series.expanding().rank(pct=True)
+def cs_rank(series: Frame, *, universe=None) -> Frame:
+    """Alias của rank."""
+    return rank(series, universe=universe)
 
-def rank_ts(series: pd.Series, window: Optional[int] = None) -> pd.Series:
-    """
-    Alias rõ ràng cho time-series rank.
-    Nếu window=None: expanding (toàn bộ lịch sử).
-    Nếu window được cung cấp: rolling window.
-    """
-    if window:
-        return ts_rank(series, window)
-    return series.expanding().rank(pct=True)
+def normed_rank(series: Frame, *, universe=None) -> Frame:
+    """Alias của rank."""
+    return rank(series, universe=universe)
 
-def cs_rank(series: pd.Series) -> pd.Series:
-    """Alias của rank(): percentile trong lịch sử tới thời điểm hiện tại (pipeline chạy per-ticker)."""
-    return rank(series)
+def rank_centered(series: Frame, *, universe=None) -> Frame:
+    """Hạng giữa các mã, dời về [-0.5, 0.5]; mã thiếu dữ liệu nhận 0. Dùng khi cộng nhiều alpha."""
+    return (rank(series, universe=universe) - 0.5).fillna(0.0)
 
-def zscore_scale(series: pd.Series, window: Optional[int] = None) -> pd.Series:
-    if window:
-        mu  = series.rolling(window).mean()
-        std = series.rolling(window).std()
-    else:
-        mu  = series.expanding().mean()
-        std = series.expanding().std()
-    return (series - mu) / (std + 1e-9)
+def zscore_scale(series: Frame, *, universe=None) -> Frame:
+    x = _in(series, universe)
+    return _clean(x.sub(x.mean(axis=1), axis=0).div(x.std(axis=1), axis=0))
 
-def winsorize_scale(series: pd.Series, limits: float = 0.05) -> pd.Series:
-    lo = series.expanding().quantile(limits)
-    hi = series.expanding().quantile(1 - limits)
-    clipped = series.clip(lower=lo, upper=hi)
-    return 2 * (clipped - lo) / (hi - lo + 1e-9) - 1
+def winsorize_scale(series: Frame, limits: float = 0.05, *, universe=None) -> Frame:
+    """Cắt đuôi ở hai phân vị rồi đưa về [-1, 1]."""
+    x = _in(series, universe)
+    low, high = x.quantile(limits, axis=1), x.quantile(1 - limits, axis=1)
+    return _clean(x.clip(low, high, axis=0).sub(low, axis=0).div(high - low, axis=0) * 2 - 1)
 
-def normed_rank(series: pd.Series) -> pd.Series:
-    return series.expanding().rank(pct=True)
+def scale(series: Frame, a: float = 1.0, *, universe=None) -> Frame:
+    """Chia cho tổng trị tuyệt đối trong ngày."""
+    x = _in(series, universe)
+    return _clean(x.div(x.abs().sum(axis=1), axis=0) * a)
 
-def cwise_max(s1: pd.Series, s2) -> pd.Series:
-    if isinstance(s2, pd.Series):
-        return pd.concat([s1, s2], axis=1).max(axis=1)
-    return s1.clip(lower=s2)
-
-def cwise_min(s1: pd.Series, s2) -> pd.Series:
-    if isinstance(s2, pd.Series):
-        return pd.concat([s1, s2], axis=1).min(axis=1)
-    return s1.clip(upper=s2)
-
-def scale(series: pd.Series, a: float = 1.0) -> pd.Series:
-    """
-    Rescale theo sum(abs(x)) của lịch sử tới thời điểm hiện tại, không dùng dữ liệu tương lai.
-    """
-    total = series.abs().expanding().sum()
-    return series * (a / (total + 1e-9))
-
-def signed_power(series: pd.Series, exp: float) -> pd.Series:
-    """SignedPower: sign(x) * |x|^exp."""
-    return np.sign(series) * series.abs().pow(exp)
-
-def indneutralize(series: pd.Series, groups: pd.Series) -> pd.Series:
-    """
-    Demean within each industry group, chỉ dùng dữ liệu tới thời điểm hiện tại.
-    groups: pd.Series với cùng index là industry labels.
-    """
-    return series - series.groupby(groups).transform(lambda s: s.expanding().mean())
+def normed_rank_diff(s1: Frame, s2: Frame, *, universe=None) -> Frame:
+    return rank(s1, universe=universe) - rank(s2, universe=universe)
 
 
-# ── Group-wise ────────────────────────────────────────────────────────
+# ── Group-wise (theo ngành) ───────────────────────────────────────────
 
-def grouped_mean(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).mean()
+def _by_industry(series: Frame, how: Callable, universe, industry) -> Frame:
+    x = _in(series, universe)
+    out = pd.DataFrame(np.nan, x.index, x.columns)
+    for _, group in industry.groupby(industry):
+        out[group.index] = how(x[group.index])
+    return _clean(out.where(x.notna()))
 
-def grouped_std(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).std()
+def _spread(member: Frame, row: pd.Series) -> Frame:
+    return pd.DataFrame({c: row for c in member.columns}, index=member.index)
 
-def grouped_max(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).max()
+def grouped_mean(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: _spread(x, x.mean(axis=1)), universe, industry)
 
-def grouped_min(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).min()
+def grouped_std(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: _spread(x, x.std(axis=1)), universe, industry)
 
-def grouped_sum(series: pd.Series, window: int) -> pd.Series:
-    return series.rolling(window).sum()
+def grouped_max(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: _spread(x, x.max(axis=1)), universe, industry)
 
-def grouped_demean(series: pd.Series, window: int) -> pd.Series:
-    return series - series.rolling(window).mean()
+def grouped_min(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: _spread(x, x.min(axis=1)), universe, industry)
 
-def grouped_zscore_scale(series: pd.Series, window: int) -> pd.Series:
-    return ts_zscore_scale(series, window)
+def grouped_sum(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: _spread(x, x.sum(axis=1)), universe, industry)
 
-def grouped_winsorize_scale(series: pd.Series, window: int,
-                            limits: float = 0.05) -> pd.Series:
-    def _wins(x):
-        lo = np.percentile(x, limits * 100)
-        hi = np.percentile(x, (1 - limits) * 100)
-        clipped = np.clip(x[-1], lo, hi)
-        return 2 * (clipped - lo) / (hi - lo + 1e-9) - 1
-    return series.rolling(window).apply(_wins, raw=True)
+def grouped_demean(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: x.sub(x.mean(axis=1), axis=0), universe, industry)
+
+def indneutralize(series: Frame, *, universe=None, industry=None) -> Frame:
+    """Alias grouped_demean — theo Kakushadze."""
+    return grouped_demean(series, universe=universe, industry=industry)
+
+def grouped_zscore_scale(series: Frame, *, universe=None, industry=None) -> Frame:
+    return _by_industry(
+        series, lambda x: x.sub(x.mean(axis=1), axis=0).div(x.std(axis=1), axis=0), universe, industry
+    )
+
+def grouped_winsorize_scale(series: Frame, limits: float = 0.05, *, universe=None, industry=None) -> Frame:
+    return _by_industry(series, lambda x: winsorize_scale(x, limits), universe, industry)
 
 
 # ── Element-wise ──────────────────────────────────────────────────────
 
-def relu(series: pd.Series) -> pd.Series:
+def relu(series: Frame) -> Frame:
     return series.clip(lower=0)
 
-def neg(series: pd.Series) -> pd.Series:
+def neg(series: Frame) -> Frame:
     return -series
 
-def abso(series: pd.Series) -> pd.Series:
+def abso(series: Frame) -> Frame:
     return series.abs()
 
-def abs_op(series: pd.Series) -> pd.Series:
+def abs_op(series: Frame) -> Frame:
     """Alias abso."""
     return series.abs()
 
-def log(series: pd.Series) -> pd.Series:
-    out = np.log(series.clip(lower=1e-9))
-    return pd.Series(out, index=series.index, name=series.name)
+def log(series: Frame) -> Frame:
+    return np.log(series.where(series > 0))
 
-def log1p(series: pd.Series) -> pd.Series:
-    out = np.log1p(series.clip(lower=-0.9999))
-    return pd.Series(out, index=series.index, name=series.name)
+def log1p(series: Frame) -> Frame:
+    return np.log1p(series.where(series > -1))
 
-def sign(series: pd.Series) -> pd.Series:
-    out = np.sign(series)
-    return pd.Series(out, index=series.index, name=series.name)
+def sign(series: Frame) -> Frame:
+    return np.sign(series)
 
-def pow_op(series: pd.Series, exp: float) -> pd.Series:
-    return series.pow(exp)
+def pow_op(series: Frame, exp: float) -> Frame:
+    return _clean(series.pow(exp))
 
-def pow_sign(series: pd.Series, exp: float) -> pd.Series:
-    out = np.sign(series) * series.abs().pow(exp)
-    return pd.Series(out, index=series.index, name=series.name)
+def signed_power(series: Frame, exp: float) -> Frame:
+    """SignedPower: sign(x) * |x|^exp."""
+    return _clean(np.sign(series) * series.abs().pow(exp))
 
-def round_op(series: pd.Series, decimals: int = 2) -> pd.Series:
+def pow_sign(series: Frame, exp: float) -> Frame:
+    """Alias signed_power."""
+    return signed_power(series, exp)
+
+def round_op(series: Frame, decimals: int = 2) -> Frame:
     return series.round(decimals)
 
-def add(s1, s2) -> pd.Series:
+def add(s1, s2):
     return s1 + s2
 
-def minus(s1, s2) -> pd.Series:
+def minus(s1, s2):
     return s1 - s2
 
-def div(s1, s2) -> pd.Series:
-    if isinstance(s2, pd.Series):
-        denom = s2.replace(0, np.nan).fillna(1e-9)
-    else:
-        denom = s2 if abs(float(s2)) > 1e-9 else 1e-9
-    return s1 / denom
-
-def greater(s1: pd.Series, s2) -> pd.Series:
-    return (s1 > s2).astype(float)
-
-def less(s1: pd.Series, s2) -> pd.Series:
-    return (s1 < s2).astype(float)
-
-def cwise_mul(s1, s2) -> pd.Series:
+def cwise_mul(s1, s2):
     return s1 * s2
 
-def normed_rank_diff(s1: pd.Series, s2: pd.Series) -> pd.Series:
-    return normed_rank(s1) - normed_rank(s2)
+def div(s1, s2):
+    return _clean(s1 / s2) if isinstance(s2, pd.DataFrame) else s1 / s2
 
-def tanh(series: pd.Series) -> pd.Series:
-    out = np.tanh(series)
-    return pd.Series(out, index=series.index, name=series.name)
+def _compare(s1, s2, how: Callable) -> Frame:
+    hit = how(s1, s2).astype(float)
+    for s in (s1, s2):
+        if isinstance(s, pd.DataFrame):
+            hit = hit.where(s.notna())
+    return hit
 
-def clip(series: pd.Series, lower=None, upper=None) -> pd.Series:
+def greater(s1, s2) -> Frame:
+    return _compare(s1, s2, lambda a, b: a > b)
+
+def less(s1, s2) -> Frame:
+    return _compare(s1, s2, lambda a, b: a < b)
+
+def cwise_max(s1: Frame, s2) -> Frame:
+    return np.maximum(s1, s2)
+
+def cwise_min(s1: Frame, s2) -> Frame:
+    return np.minimum(s1, s2)
+
+def tanh(series: Frame) -> Frame:
+    return np.tanh(series)
+
+def clip(series: Frame, lower=None, upper=None) -> Frame:
     return series.clip(lower=lower, upper=upper)

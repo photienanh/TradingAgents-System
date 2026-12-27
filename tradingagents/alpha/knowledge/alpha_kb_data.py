@@ -1,21 +1,24 @@
 """
 Danh sách alphas từ Kakushadze (2016) "101 Formulaic Alphas".
+
+Công thức gốc so sánh mức giá và khối lượng giữa các mã. Ở đây chúng được chia cho trung bình của chính
+mã đó, vì giá và khối lượng trong database đã điều chỉnh lùi (xem engine/expression.py).
 """
 
 ALPHA_KB: list = [
     {
         "id": "alpha002",
-        "formula": "alpha = neg(ts_corr(rank(ts_delta(log(df['volume']), 2)), rank(div(minus(df['close'], df['open']), df['open'])), 6))",
+        "formula": "alpha = neg(ts_corr(rank(ts_delta_ratio(df['volume'], 2)), rank(div(minus(df['close'], df['open']), df['open'])), 6))",
         "description": "Tương quan âm giữa hạng thay đổi khối lượng giao dịch và hạng tỷ suất sinh lời giá trong 6 ngày. Phản ánh sự phân kỳ giữa động lực khối lượng và giá.",
     },
     {
         "id": "alpha003",
-        "formula": "alpha = neg(ts_corr(rank(df['open']), rank(df['volume']), 10))",
+        "formula": "alpha = neg(ts_corr(rank(div(df['open'], ts_mean(df['close'], 60))), rank(div(df['volume'], ts_mean(df['volume'], 60))), 10))",
         "description": "Tương quan âm giữa hạng giá mở cửa và hạng khối lượng giao dịch trong 10 ngày.",
     },
     {
         "id": "alpha004",
-        "formula": "alpha = neg(ts_rank(rank(df['low']), 9))",
+        "formula": "alpha = neg(ts_rank(rank(div(df['low'], ts_mean(df['close'], 60))), 9))",
         "description": "Hạng chuỗi thời gian âm của hạng chéo mặt cắt giá thấp nhất trong 9 ngày.",
     },
     {
@@ -30,22 +33,22 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha008",
-        "formula": "alpha = neg(rank(minus(cwise_mul(ts_sum(df['open'], 5), ts_sum(df['returns'], 5)), delay(cwise_mul(ts_sum(df['open'], 5), ts_sum(df['returns'], 5)), 10))))",
+        "formula": "alpha = neg(rank(ts_delta(cwise_mul(div(ts_sum(df['open'], 5), ts_sum(df['close'], 60)), ts_sum(df['returns'], 5)), 10)))",
         "description": "Hạng âm của sự thay đổi tích số (tổng giá mở cửa × tổng tỷ suất sinh lời) so với 10 ngày trước.",
     },
     {
         "id": "alpha011",
-        "formula": "alpha = cwise_mul(add(rank(ts_max(minus(df['vwap'], df['close']), 3)), rank(ts_min(minus(df['vwap'], df['close']), 3))), rank(ts_delta(df['volume'], 3)))",
+        "formula": "alpha = cwise_mul(add(rank(ts_max(div(minus(df['vwap'], df['close']), df['close']), 3)), rank(ts_min(div(minus(df['vwap'], df['close']), df['close']), 3))), rank(ts_delta_ratio(df['volume'], 3)))",
         "description": "Kết hợp biên độ cực trị của chênh lệch VWAP-giá đóng cửa với thay đổi khối lượng. Nắm bắt các mẫu giá bị dẫn dắt bởi thanh khoản.",
     },
     {
         "id": "alpha012",
-        "formula": "alpha = cwise_mul(sign(ts_delta(df['volume'], 1)), neg(ts_delta(df['close'], 1)))",
+        "formula": "alpha = cwise_mul(sign(ts_delta(df['volume'], 1)), neg(df['returns']))",
         "description": "Dấu của thay đổi khối lượng nhân với biến động giá âm. Chiến lược hồi quy: khối lượng tăng kèm giá giảm.",
     },
     {
         "id": "alpha013",
-        "formula": "alpha = neg(rank(ts_cov(rank(df['close']), rank(df['volume']), 5)))",
+        "formula": "alpha = neg(rank(ts_cov(rank(div(df['close'], ts_mean(df['close'], 60))), rank(div(df['volume'], ts_mean(df['volume'], 60))), 5)))",
         "description": "Hạng âm của hiệp phương sai giữa hạng giá đóng cửa và hạng khối lượng. Cổ phiếu có tương quan giá-khối lượng cao có xu hướng hồi quy.",
     },
     {
@@ -55,22 +58,22 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha015",
-        "formula": "alpha = neg(ts_sum(rank(ts_corr(rank(df['high']), rank(df['volume']), 3)), 3))",
+        "formula": "alpha = neg(ts_sum(rank(ts_corr(rank(div(df['high'], ts_mean(df['close'], 60))), rank(div(df['volume'], ts_mean(df['volume'], 60))), 3)), 3))",
         "description": "Tổng hạng âm của tương quan giá cao nhất-khối lượng. Phản xu hướng trong các giai đoạn giá cao kèm khối lượng lớn.",
     },
     {
         "id": "alpha016",
-        "formula": "alpha = neg(rank(ts_cov(rank(df['high']), rank(df['volume']), 5)))",
+        "formula": "alpha = neg(rank(ts_cov(rank(div(df['high'], ts_mean(df['close'], 60))), rank(div(df['volume'], ts_mean(df['volume'], 60))), 5)))",
         "description": "Hạng âm của hiệp phương sai giữa hạng giá cao nhất và hạng khối lượng trong 5 ngày.",
     },
     {
         "id": "alpha018",
-        "formula": "alpha = neg(rank(add(add(ts_std(abso(minus(df['close'], df['open'])), 5), minus(df['close'], df['open'])), ts_corr(df['close'], df['open'], 10))))",
+        "formula": "alpha = neg(rank(add(add(ts_std(abso(div(minus(df['close'], df['open']), df['open'])), 5), div(minus(df['close'], df['open']), df['open'])), ts_corr(df['close'], df['open'], 10))))",
         "description": "Kết hợp độ biến động biên độ giá trong phiên, biến động giá và tương quan đóng cửa-mở cửa.",
     },
     {
         "id": "alpha022",
-        "formula": "alpha = neg(cwise_mul(ts_delta(ts_corr(df['high'], df['volume'], 5), 5), rank(ts_std(df['close'], 20))))",
+        "formula": "alpha = neg(cwise_mul(ts_delta(ts_corr(df['high'], df['volume'], 5), 5), rank(ts_std(df['returns'], 20))))",
         "description": "Thay đổi tương quan giá cao nhất-khối lượng nhân với độ biến động giá đóng cửa. Phát hiện sự chuyển dịch chế độ thị trường.",
     },
     {
@@ -80,7 +83,7 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha025",
-        "formula": "alpha = rank(cwise_mul(cwise_mul(cwise_mul(neg(df['returns']), df['adv20']), df['vwap']), minus(df['high'], df['close'])))",
+        "formula": "alpha = rank(cwise_mul(cwise_mul(neg(df['returns']), div(df['volume'], ts_mean(df['volume'], 60))), div(minus(df['high'], df['close']), df['close'])))",
         "description": "Hạng của tích số: tỷ suất sinh lời âm × adv20 × VWAP × (giá cao nhất - giá đóng cửa). Kết hợp đa nhân tố.",
     },
     {
@@ -90,12 +93,12 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha028",
-        "formula": "alpha = scale(add(ts_corr(df['adv20'], df['low'], 5), div(add(df['high'], df['low']), 2.0)))",
+        "formula": "alpha = scale(add(ts_corr(df['adv20'], df['low'], 5), div(add(df['high'], df['low']), cwise_mul(2.0, df['close']))))",
         "description": "Chuẩn hóa tổng của tương quan adv20-giá thấp nhất và giá trung điểm cao-thấp.",
     },
     {
         "id": "alpha030",
-        "formula": "alpha = cwise_mul(div(minus(1.0, rank(add(add(sign(minus(df['close'], delay(df['close'], 1))), sign(minus(delay(df['close'], 1), delay(df['close'], 2)))), sign(minus(delay(df['close'], 2), delay(df['close'], 3)))))), ts_sum(df['volume'], 5)), div(1.0, ts_sum(df['volume'], 20)))",
+        "formula": "alpha = cwise_mul(minus(1.0, rank(add(add(sign(minus(df['close'], delay(df['close'], 1))), sign(minus(delay(df['close'], 1), delay(df['close'], 2)))), sign(minus(delay(df['close'], 2), delay(df['close'], 3)))))), div(ts_sum(df['volume'], 5), ts_sum(df['volume'], 20)))",
         "description": "Phản xu hướng dựa trên chuỗi tín hiệu chiều giá liên tiếp, điều chỉnh theo tỷ lệ khối lượng ngắn hạn và trung hạn.",
     },
     {
@@ -105,7 +108,7 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha034",
-        "formula": "alpha = rank(add(minus(1.0, rank(div(ts_std(df['returns'], 2), ts_std(df['returns'], 5)))), minus(1.0, rank(ts_delta(df['close'], 1)))))",
+        "formula": "alpha = rank(add(minus(1.0, rank(div(ts_std(df['returns'], 2), ts_std(df['returns'], 5)))), minus(1.0, rank(df['returns']))))",
         "description": "Kết hợp hạng tỷ lệ biến động ngắn hạn/trung hạn và hạng biến động giá gần nhất.",
     },
     {
@@ -115,7 +118,7 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha037",
-        "formula": "alpha = add(rank(ts_corr(delay(minus(df['open'], df['close']), 1), df['close'], 200)), rank(minus(df['open'], df['close'])))",
+        "formula": "alpha = add(rank(ts_corr(delay(minus(df['open'], df['close']), 1), df['close'], 200)), rank(neg(div(minus(df['close'], df['open']), df['open']))))",
         "description": "Tương quan biên độ giá trong phiên với giá đóng cửa trong 200 ngày cộng biên độ hiện tại.",
     },
     {
@@ -125,18 +128,18 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha040",
-        "formula": "alpha = cwise_mul(neg(rank(ts_std(df['high'], 10))), ts_corr(df['high'], df['volume'], 10))",
+        "formula": "alpha = cwise_mul(neg(rank(ts_std(df['returns'], 10))), ts_corr(df['high'], df['volume'], 10))",
         "description": "Hạng âm của biến động giá cao nhất nhân với tương quan giá cao nhất-khối lượng.",
     },
     {
         "id": "alpha041",
-        "formula": "alpha = minus(signed_power(cwise_mul(df['high'], df['low']), 0.5), df['vwap'])",
+        "formula": "alpha = div(minus(signed_power(cwise_mul(df['high'], df['low']), 0.5), df['vwap']), df['vwap'])",
         "description": "Trung bình nhân của giá cao nhất và thấp nhất trừ VWAP. Đo lường độ lệch tâm giá trong phiên so với giá bình quân gia quyền theo khối lượng.",
     },
     {
         "id": "alpha042",
-        "formula": "alpha = div(rank(minus(df['vwap'], df['close'])), rank(add(df['vwap'], df['close'])))",
-        "description": "Tỷ lệ hạng chênh lệch VWAP-đóng cửa trên hạng tổng VWAP-đóng cửa. Tín hiệu hồi quy tức thì.",
+        "formula": "alpha = rank(div(minus(df['vwap'], df['close']), df['close']))",
+        "description": "Hạng của chênh lệch VWAP-đóng cửa so với giá đóng cửa. Tín hiệu hồi quy tức thì.",
     },
     {
         "id": "alpha043",
@@ -145,7 +148,7 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha044",
-        "formula": "alpha = neg(ts_corr(df['high'], rank(df['volume']), 5))",
+        "formula": "alpha = neg(ts_corr(df['high'], rank(div(df['volume'], ts_mean(df['volume'], 60))), 5))",
         "description": "Tương quan âm giữa giá cao nhất và hạng khối lượng trong 5 ngày.",
     },
     {
@@ -155,12 +158,12 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha050",
-        "formula": "alpha = neg(ts_max(rank(ts_corr(rank(df['volume']), rank(df['vwap']), 5)), 5))",
+        "formula": "alpha = neg(ts_max(rank(ts_corr(rank(div(df['volume'], ts_mean(df['volume'], 60))), rank(div(df['vwap'], ts_mean(df['close'], 60))), 5)), 5))",
         "description": "Giá trị cực đại âm của hạng tương quan khối lượng-VWAP trong 5 ngày.",
     },
     {
         "id": "alpha052",
-        "formula": "alpha = cwise_mul(cwise_mul(add(neg(ts_min(df['low'], 5)), delay(ts_min(df['low'], 5), 5)), rank(div(minus(ts_sum(df['returns'], 240), ts_sum(df['returns'], 20)), 220.0))), ts_rank(df['volume'], 5))",
+        "formula": "alpha = cwise_mul(cwise_mul(neg(ts_delta_ratio(ts_min(df['low'], 5), 5)), rank(minus(ts_sum(df['returns'], 240), ts_sum(df['returns'], 20)))), ts_rank(df['volume'], 5))",
         "description": "Bật tăng từ đáy giá thấp nhất kết hợp với tỷ suất sinh lời dài hạn trừ ngắn hạn, điều chỉnh theo khối lượng giao dịch.",
     },
     {
@@ -175,17 +178,17 @@ ALPHA_KB: list = [
     },
     {
         "id": "alpha055",
-        "formula": "alpha = neg(ts_corr(rank(div(minus(df['close'], ts_min(df['low'], 12)), add(minus(ts_max(df['high'], 12), ts_min(df['low'], 12)), 1e-9))), rank(df['volume']), 6))",
+        "formula": "alpha = neg(ts_corr(rank(div(minus(df['close'], ts_min(df['low'], 12)), minus(ts_max(df['high'], 12), ts_min(df['low'], 12)))), rank(div(df['volume'], ts_mean(df['volume'], 60))), 6))",
         "description": "Tương quan âm giữa hạng chỉ báo Stochastic và hạng khối lượng giao dịch trong 6 ngày.",
     },
     {
         "id": "alpha060",
-        "formula": "alpha = minus(scale(rank(cwise_mul(div(minus(minus(df['close'], df['low']), minus(df['high'], df['close'])), add(minus(df['high'], df['low']), 1e-9)), df['volume']))), scale(rank(ts_argmax(df['close'], 10))))",
+        "formula": "alpha = minus(scale(rank(cwise_mul(div(minus(minus(df['close'], df['low']), minus(df['high'], df['close'])), minus(df['high'], df['low'])), div(df['volume'], ts_mean(df['volume'], 60))))), scale(rank(ts_argmax(df['close'], 10))))",
         "description": "Áp lực dòng tiền chuẩn hóa trừ hạng đỉnh giá gần nhất được chuẩn hóa. Kết hợp khối lượng và động lực giá.",
     },
     {
         "id": "alpha083",
-        "formula": "alpha = div(cwise_mul(rank(delay(div(minus(df['high'], df['low']), add(div(ts_sum(df['close'], 5), 5.0), 1e-9)), 2)), rank(rank(df['volume']))), div(div(minus(df['high'], df['low']), add(div(ts_sum(df['close'], 5), 5.0), 1e-9)), add(minus(df['vwap'], df['close']), 1e-9)))",
+        "formula": "alpha = div(cwise_mul(rank(delay(div(minus(df['high'], df['low']), ts_mean(df['close'], 5)), 2)), rank(div(df['volume'], ts_mean(df['volume'], 60)))), div(div(minus(df['high'], df['low']), ts_mean(df['close'], 5)), div(minus(df['vwap'], df['close']), df['close'])))",
         "description": "Tỷ lệ hạng biên độ cao-thấp trễ hai kỳ trên biên độ hiện tại được chuẩn hóa theo chênh lệch VWAP-đóng cửa.",
     },
     {
