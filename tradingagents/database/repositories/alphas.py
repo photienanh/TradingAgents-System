@@ -5,8 +5,11 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from tradingagents.database.connection import connection, to_jsonb
 
-_METRICS = ("ic_is", "ic_oos", "sharpe_oos", "return_oos", "turnover")
-_CANDIDATE_FIELDS = {"id", "formula", "description", "status", "score", *_METRICS}
+# Thước đo phiên bản 2; ic_is, sharpe_oos, return_oos chỉ có ở alpha chấm bằng phiên bản 1
+_SCORES = ("ir_train", "ir_val", "ir_test", "excess_return", "max_drawdown", "positive_years")
+_METRICS = ("ic_is", "ic_oos", "sharpe_oos", "return_oos", "turnover", *_SCORES)
+_LIBRARY_METRICS = ("ic_oos", "sharpe_oos", "return_oos", *_SCORES)
+_CANDIDATE_FIELDS = {"id", "formula", "description", "status", "score", "metric_version", *_METRICS}
 
 
 # ── Lịch sử nghiên cứu ────────────────────────────────────────────────
@@ -34,12 +37,12 @@ def save_iteration(
             details = {k: v for k, v in alpha.items() if k not in _CANDIDATE_FIELDS}
             conn.execute(
                 "INSERT INTO alpha_candidates (hypothesis_id, alpha_id, formula, description,"
-                " status, ic_is, ic_oos, sharpe_oos, return_oos, turnover, is_sota, details)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                f" status, metric_version, {', '.join(_METRICS)}, is_sota, details)"
+                f" VALUES (%s, %s, %s, %s, %s, %s{', %s' * len(_METRICS)}, %s, %s)",
                 (
                     hypothesis_id, alpha.get("id", ""), alpha.get("formula", ""),
                     alpha.get("description", ""), alpha.get("status"),
-                    *(alpha.get(m) for m in _METRICS),
+                    alpha.get("metric_version", 1), *(alpha.get(m) for m in _METRICS),
                     alpha.get("id") in sota, to_jsonb(details),
                 ),
             )
@@ -55,8 +58,8 @@ def formula_key(formula: str) -> str:
 def list_library() -> List[Dict[str, Any]]:
     with connection() as conn:
         return conn.execute(
-            "SELECT alpha_id AS id, formula, description, hypothesis, ic_oos, sharpe_oos,"
-            " return_oos, saved_at FROM alpha_library ORDER BY id"
+            "SELECT alpha_id AS id, formula, description, hypothesis, metric_version,"
+            f" {', '.join(_LIBRARY_METRICS)}, saved_at FROM alpha_library ORDER BY id"
         ).fetchall()
 
 
@@ -70,13 +73,13 @@ def add_to_library(
     with connection() as conn:
         cur = conn.execute(
             "INSERT INTO alpha_library (alpha_id, formula, formula_key, description,"
-            " hypothesis, ic_oos, sharpe_oos, return_oos, saved_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, COALESCE(%s, now()))"
+            f" hypothesis, metric_version, {', '.join(_LIBRARY_METRICS)}, saved_at)"
+            f" VALUES (%s, %s, %s, %s, %s, %s{', %s' * len(_LIBRARY_METRICS)}, COALESCE(%s, now()))"
             " ON CONFLICT (formula_key) DO NOTHING",
             (
                 alpha.get("id", ""), formula, formula_key(formula),
                 alpha.get("description") or "", hypothesis,
-                alpha.get("ic_oos"), alpha.get("sharpe_oos"), alpha.get("return_oos"), saved_at,
+                alpha.get("metric_version", 1), *(alpha.get(m) for m in _LIBRARY_METRICS), saved_at,
             ),
         )
         return cur.rowcount == 1
@@ -92,7 +95,8 @@ def delete_from_library(alpha_id: str) -> int:
 # ── Tín hiệu hằng ngày ────────────────────────────────────────────────
 
 _SIGNAL_FIELDS = (
-    "ticker", "enabled", "side", "signal_today", "ic_oos", "sharpe_oos", "return_oos", "as_of",
+    "ticker", "enabled", "side", "signal_today", "percentile", "ir_val", "excess_return",
+    "reason", "as_of",
 )
 
 

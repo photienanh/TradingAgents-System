@@ -18,7 +18,7 @@ def test_migrations_are_idempotent(db):
     run_migrations()
     with connection() as conn:
         rows = conn.execute("SELECT version FROM schema_migrations").fetchall()
-    assert [r["version"] for r in rows] == ["0001_initial"]
+    assert [r["version"] for r in rows] == ["0001_initial", "0002_alpha_metrics"]
 
 
 def test_save_prices_replaces_history_and_keeps_industry(db):
@@ -29,6 +29,15 @@ def test_save_prices_replaces_history_and_keeps_industry(db):
     assert list(stored["time"].dt.strftime("%Y-%m-%d")) == ["2026-01-06", "2026-01-07"]
     assert set(stored["close"]) == {41846.11}
     assert set(stored["industry"]) == {"Phần mềm"}
+
+
+def test_traded_value_survives_updates_without_it(db):
+    first = price_frame(["2026-01-05", "2026-01-06"]).assign(value=[5e9, 6e9])
+    prices.save_prices("FPT", first)
+    prices.save_prices("FPT", price_frame(["2026-01-05", "2026-01-06", "2026-01-07"], close=90.0))
+    stored = prices.load_prices("FPT")
+    assert set(stored["close"]) == {90.0}
+    assert stored["value"].iloc[:2].tolist() == [5e9, 6e9] and pd.isna(stored["value"].iloc[2])
 
 
 def test_load_prices_for_unknown_ticker_is_empty(db):
@@ -65,22 +74,24 @@ def test_library_rejects_duplicate_formula(db):
 def test_save_iteration_marks_sota(db):
     alphas.save_iteration(
         "t", "idea", "h", "r", 1,
-        [{"id": "a", "formula": "f", "ic_oos": 0.1, "weak_reason": "x"}, {"id": "b"}], ["a"],
+        [{"id": "a", "formula": "f", "ir_val": 0.9, "metric_version": 2, "weak_reason": "x"},
+         {"id": "b"}], ["a"],
     )
     with connection() as conn:
         rows = conn.execute(
-            "SELECT alpha_id, is_sota, details FROM alpha_candidates ORDER BY id"
+            "SELECT alpha_id, is_sota, ir_val, metric_version, details FROM alpha_candidates ORDER BY id"
         ).fetchall()
     assert [(r["alpha_id"], r["is_sota"]) for r in rows] == [("a", True), ("b", False)]
+    assert [(r["ir_val"], r["metric_version"]) for r in rows] == [(0.9, 2), (None, 1)]
     assert rows[0]["details"] == {"weak_reason": "x"}
 
 
 def test_latest_signals_returns_newest_day_only(db):
-    signal = {"ticker": "FPT", "enabled": True, "side": "long", "signal_today": 1.0,
+    signal = {"ticker": "FPT", "enabled": True, "side": "buy", "signal_today": 1.0, "percentile": 1.0,
               "as_of": "2026-01-05T09:00:00"}
     alphas.save_signals(date(2026, 1, 5), [signal, {**signal, "ticker": "HPG"}])
-    alphas.save_signals(date(2026, 1, 6), [{**signal, "side": "short"}])
-    assert [(s["ticker"], s["side"]) for s in alphas.latest_signals()] == [("FPT", "short")]
+    alphas.save_signals(date(2026, 1, 6), [{**signal, "side": "avoid"}])
+    assert [(s["ticker"], s["side"]) for s in alphas.latest_signals()] == [("FPT", "avoid")]
 
 
 def test_knowledge_sync_and_search(db, monkeypatch):
