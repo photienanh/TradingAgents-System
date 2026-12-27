@@ -1,149 +1,97 @@
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
+from tradingagents.alpha.config import DEFAULT_CONFIG
 from tradingagents.alpha.signals import compute_ticker_signal, load_alpha_definitions
 
 log = logging.getLogger(__name__)
 
 
 SYSTEM_PROMPT = """Bạn là Senior Quantitative Analyst cho cổ phiếu Việt Nam.
-Nhiệm vụ của bạn là viết báo cáo phân tích định lượng chuyên sâu cho một mã cổ phiếu,
-dựa trên kết quả alpha signals đã được kiểm chứng trên out-of-sample data.
+Nhiệm vụ của bạn là viết báo cáo phân tích định lượng cho một mã cổ phiếu, dựa trên thứ hạng của mã đó
+theo các alpha đã qua kiểm định ngoài mẫu.
+
+Cách đọc số liệu:
+- Mỗi alpha xếp hạng {universe} mã thanh khoản nhất HOSE trong cùng một ngày. Hạng 90% nghĩa là tốt hơn 90% số mã.
+- BUY: thuộc nhóm {entry} đầu, danh mục sẽ mua. HOLD: chỉ giữ nếu đã có, chưa đủ mạnh để mua mới.
+  AVOID: danh mục không nắm mã này. NEUTRAL: không có tín hiệu.
+- AVOID KHÔNG phải lệnh bán khống. Không bao giờ đề xuất bán khống: nhà đầu tư không bán khống được cổ phiếu ở Việt Nam.
+- IR là lợi nhuận vượt trội so với rổ chia đều chia cho độ dao động, theo năm và đã trừ phí. Vượt rổ là phần hơn mỗi năm.
+  Đây là chất lượng của alpha trên cả nhóm cổ phiếu, KHÔNG phải lợi nhuận dự kiến của riêng mã này.
+- Lợi thế của alpha nhỏ và chỉ thể hiện trên nhiều mã, nhiều tháng. Không nói quá mức chắc chắn.
+
 Phong cách viết:
-- Chuyên nghiệp nhưng không khô khan - viết như đang thuyết phục một portfolio manager
 - Giải thích ý nghĩa kinh tế, không chỉ liệt kê số liệu
-- Khi một chỉ số tốt, giải thích TẠI SAO nó tốt và điều đó có nghĩa gì với mã này
-- Khi một chỉ số xấu, giải thích RỦI RO cụ thể và mức độ nghiêm trọng
-- Kết nối signal với hành vi thị trường thực tế của mã
-- Đầu ra phải hữu ích cho Bull/Bear researcher khi tranh luận
+- Nêu rõ cả điểm mạnh lẫn rủi ro để Bull/Bear researcher tranh luận
+- Chỉ dùng số liệu được cung cấp
 
 Cấu trúc báo cáo BẮT BUỘC (giữ đúng headers):
 ## Quant Analyst Report - {ticker} - {trade_date}
-### **1. Tổng quan tín hiệu** [Tín hiệu hôm này thế nào, xu hướng là gì, mức độ tin cậy ra sao]
-### **2. Chất lượng alpha** [Các chỉ số đánh giá alpha, đánh giá chung về chất lượng alpha]
-### **3. Động lực tín hiệu chính** [Không liệt kê toàn bộ, chỉ chọn phân tích vài alpha nổi bật nhất đang chi phối tín hiệu hôm nay. Giải thích bản chất kinh tế đằng sau công thức toán học đó.]
+### **1. Tổng quan tín hiệu** [Mã đứng ở đâu trong bảng xếp hạng, mức độ tin cậy ra sao]
+### **2. Chất lượng alpha** [Các chỉ số đánh giá alpha, đánh giá chung]
+### **3. Động lực tín hiệu chính** [Chỉ chọn vài alpha chi phối thứ hạng hôm nay. Giải thích bản chất kinh tế đằng sau công thức.]
 ### **4. Kết luận định lượng**
 ### **Các alpha được sử dụng:** <Viết lại các công thức alpha (chỉ liệt kê formula bằng gạch đầu dòng, không viết gì thêm)>
-    - alpha = ...
     - alpha = ...
     - ...
 """
 
 
-def _fmt(v: Optional[float], ndigits: int = 4) -> str:
-    if v is None:
-        return "N/A"
-    try:
-        return f"{float(v):.{ndigits}f}"
-    except Exception:
-        return "N/A"
+def _fmt(value: Optional[float], spec: str = "+.2f") -> str:
+    return "N/A" if value is None else f"{value:{spec}}"
 
 
 def _build_raw_data(ticker: str, trade_date: str) -> Dict[str, Any]:
     alphas = load_alpha_definitions()
-    signal = compute_ticker_signal(ticker=ticker, top_alphas=alphas)
+    signal = compute_ticker_signal(ticker, trade_date=trade_date or None, alphas=alphas)
+    return {**signal, "trade_date": trade_date, "alphas": alphas}
 
-    rows: List[Dict[str, Any]] = []
-    for i, a in enumerate(alphas, start=1):
-        rows.append(
-            {
-                "rank": i,
-                "id": a.get("id", ""),
-                "description": a.get("description", ""),
-                "hypothesis": a.get("hypothesis", ""),
-                "formula": a.get("formula", ""),
-                "ic_oos": a.get("ic_oos"),
-                "sharpe_oos": a.get("sharpe_oos"),
-                "return_oos": a.get("return_oos"),
-            }
-        )
 
-    return {
-        "ticker": ticker,
-        "trade_date": trade_date,
-        "side": signal.get("side", "neutral"),
-        "signal_today": signal.get("signal_today"),
-        "ic_oos": signal.get("ic_oos"),
-        "sharpe_oos": signal.get("sharpe_oos"),
-        "return_oos": signal.get("return_oos"),
-        "top_alphas": rows,
-        "used_alphas": signal.get("used_alphas", []),
-        "error": signal.get("error"),
-    }
+def _summary(raw: Dict[str, Any]) -> str:
+    return (
+        f"{raw['side'].upper()}, hạng {_fmt(raw['percentile'], '.0%')} trong {DEFAULT_CONFIG.universe_size} mã"
+        f" thanh khoản nhất (phiên {raw['as_of'][:10]})"
+    )
 
 
 def _build_llm_prompt(raw: Dict[str, Any]) -> str:
     alpha_lines = []
-    for a in raw["top_alphas"]:
-        alpha_lines.append(
-            "\n".join(
-                [
-                    f"- Rank {a['rank']} | {a['id']}",
-                    f"  IC={_fmt(a.get('ic_oos'))}, Sharpe={_fmt(a.get('sharpe_oos'), 3)}, Return={_fmt(a.get('return_oos'), 3)}",
-                    f"  formula: {a.get('formula', '')}",
-                    f"  description: {a.get('description', '')}",
-                    f"  hypothesis: {a.get('hypothesis', '')}",
-                ]
-            )
-        )
-
-    used_lines = []
-    for u in raw.get("used_alphas", []):
-        used_lines.append(
-            f"- rank {u.get('rank')} | {u.get('id')} | signal_today={_fmt(u.get('signal_today'), 3)} | IC={_fmt(u.get('ic_oos'))}"
-        )
-
-    return "\n".join(
-        [
-            f"Mã cổ phiếu: {raw['ticker']}",
-            f"Ngày giao dịch: {raw['trade_date']}",
-            f"Tín hiệu alpha hôm nay: {_fmt(raw.get('signal_today'), 3)} - {raw.get('side', 'neutral').upper()}",
-            f"Trung bình chỉ số đánh giá alpha: Avg IC={_fmt(raw.get('ic_oos'))}, Avg Sharpe={_fmt(raw.get('sharpe_oos'), 3)}, Avg Return={_fmt(raw.get('return_oos'), 3)}",
-            "",
-            "Các alpha được sử dụng (sorted by IC):",
-            "\n\n".join(alpha_lines) if alpha_lines else "- none",
-            "",
-            "Ảnh huởng của các alpha này lên tín hiệu hôm nay:",
-            "\n".join(used_lines) if used_lines else "- none",
-            "",
-        ]
-    )
+    for alpha, used in zip(raw["alphas"], raw["used_alphas"]):
+        alpha_lines.append("\n".join([
+            f"- {alpha['id']}: mã này đứng hạng {_fmt(used['percentile'], '.0%')}",
+            f"  IR={_fmt(alpha['ir_val'])}, Vượt rổ={_fmt(alpha.get('excess_return'), '+.1%')}/năm,"
+            f" Sụt giảm so với rổ={_fmt(alpha.get('max_drawdown'), '.0%')}, IR kiểm tra cuối={_fmt(alpha.get('ir_test'))}",
+            f"  formula: {alpha['formula']}",
+            f"  description: {alpha['description']}",
+            f"  hypothesis: {alpha.get('hypothesis', '')}",
+        ]))
+    return "\n".join([
+        f"Mã cổ phiếu: {raw['ticker']}",
+        f"Ngày giao dịch: {raw['trade_date']}",
+        f"Tín hiệu tổng hợp: {_summary(raw)}",
+        f"Trung bình các alpha: IR={_fmt(raw['ir_val'])}, Vượt rổ={_fmt(raw['excess_return'], '+.1%')}/năm",
+        "",
+        "Các alpha được sử dụng (IR cao trước):",
+        "\n\n".join(alpha_lines),
+    ])
 
 
 def _fallback_plain_report(raw: Dict[str, Any]) -> str:
-    lines = [
+    return "\n".join([
         f"## Quant Analyst Report - {raw['ticker']} - {raw['trade_date']}",
-        "### 1. Tổng quan tín hiệu hôm nay",
-        f"Bias hiện tại: (side={raw['side'].upper()}, signal_today={_fmt(raw.get('signal_today'), 3)}).",
+        "### 1. Tổng quan tín hiệu",
+        f"{_summary(raw)}.",
         "### 2. Chất lượng các alpha",
-        (
-            f"Tổng hợp: Avg IC={_fmt(raw.get('ic_oos'))}, "
-            f"Avg Sharpe={_fmt(raw.get('sharpe_oos'), 3)}, "
-            f"Avg Return={_fmt(raw.get('return_oos'), 3)}."
+        f"Trung bình: IR={_fmt(raw['ir_val'])}, vượt rổ={_fmt(raw['excess_return'], '+.1%')}/năm sau phí.",
+        "### 3. Thứ hạng theo từng alpha",
+        *(
+            f"- {alpha['id']}: hạng {_fmt(used['percentile'], '.0%')}, IR={_fmt(alpha['ir_val'])}"
+            for alpha, used in zip(raw["alphas"], raw["used_alphas"])
         ),
-        "### 3. Diễn giải alpha nổi bật",
-    ]
-
-    for a in raw.get("top_alphas", []):
-        lines.append(
-            (
-                f"- Alpha {a['rank']} ({a['id']}): IC={_fmt(a.get('ic_oos'))}, "
-                f"Sharpe={_fmt(a.get('sharpe_oos'), 3)}, Return={_fmt(a.get('return_oos'), 3)}"
-            )
-        )
-
-    lines.extend(
-        [
-            "### 4. Rủi ro và điều kiện vô hiệu",
-            "- Tín hiệu có thể nhiễu khi thị trường đổi regime mạnh hoặc thanh khoản bất thường.",
-            "- Nếu signal_today quay về gần 0, ưu tiên giảm mức conviction.",
-        ]
-    )
-
-    if raw.get("error"):
-        lines.append(f"- Lưu ý dữ liệu: {raw['error']}")
-
-    return "\n".join(lines)
+        "### 4. Rủi ro",
+        "- Lợi thế của alpha chỉ thể hiện trên nhiều mã và nhiều tháng, không bảo đảm cho riêng mã này.",
+        "- AVOID nghĩa là không nắm giữ, không phải bán khống.",
+    ])
 
 
 def create_alpha_analyst(llm):
@@ -159,19 +107,23 @@ def create_alpha_analyst(llm):
 
         raw = _build_raw_data(ticker=ticker, trade_date=trade_date)
 
-        if raw.get("error") and not raw.get("top_alphas"):
+        if not raw["enabled"]:
             return {
                 "messages": [],
                 "quant_report": (
                     f"## Quant Analyst Report - {ticker} - {trade_date}\n\n"
-                    f"Không thể tạo tín hiệu định lượng: {raw['error']}"
+                    f"Không có tín hiệu định lượng: {raw['reason']}."
+                    " Hãy quyết định dựa trên các báo cáo khác."
                 ),
             }
 
         try:
             user_prompt = _build_llm_prompt(raw)
             messages = [
-                ("system", SYSTEM_PROMPT.format(ticker=ticker, trade_date=trade_date)),
+                ("system", SYSTEM_PROMPT.format(
+                    ticker=ticker, trade_date=trade_date, universe=DEFAULT_CONFIG.universe_size,
+                    entry=f"{DEFAULT_CONFIG.entry_quantile:.0%}",
+                )),
                 ("human", user_prompt),
             ]
             response = llm.invoke(messages)

@@ -8,7 +8,7 @@ import threading
 from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
-from tradingagents.alpha.signals import compute_ticker_signal, load_alpha_definitions
+from tradingagents.alpha.signals import compute_market_signals
 from tradingagents.database.repositories import alphas as alphas_repo
 from tradingagents.database.repositories import prices
 from tradingagents.database.repositories.app_state import get_state, set_state
@@ -41,11 +41,7 @@ def run_daily_update(tickers: Optional[List[str]] = None, force: bool = False) -
         log.info("[DailyUpdate] Ngày nghỉ, giữ nguyên tín hiệu cũ.")
         return {"market": market, "n_signals": 0}
 
-    definitions = load_alpha_definitions()
-    signals = [
-        compute_ticker_signal(ticker, top_alphas=definitions)
-        for ticker in (tickers or prices.list_tickers())
-    ]
+    signals = list(compute_market_signals().values())
     alphas_repo.save_signals(date.today(), signals)
     log.info("[DailyUpdate] Hoàn thành %d/%d mã", market["completed"], market["total"])
     return {"market": market, "n_signals": len(signals)}
@@ -153,7 +149,7 @@ def get_signal_for_ticker(ticker: str) -> Dict[str, Any]:
         "ticker": t,
         "side": "neutral",
         "signal_today": None,
-        "error": "Ticker signal not found in daily cache",
+        "reason": "Chưa có tín hiệu cho mã này trong lần cập nhật gần nhất",
     }
 
 
