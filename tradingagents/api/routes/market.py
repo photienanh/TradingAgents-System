@@ -5,11 +5,9 @@ from typing import Optional
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-try:
-    from vnstock import Listing, Trading
-    VNSTOCK_AVAILABLE = True
-except ImportError:
-    VNSTOCK_AVAILABLE = False
+from tradingagents.datasources.vnstock_client import VNSTOCK_AVAILABLE, Listing, Quote, Trading
+
+_UNAVAILABLE = {"error": "Bảng giá cần thư viện vnstock, hiện chưa được cài."}
 
 
 router = APIRouter()
@@ -51,7 +49,7 @@ async def get_market_data(group: Optional[str] = None):
     if not VNSTOCK_AVAILABLE:
         return JSONResponse(
             status_code=503,
-            content={"error": "vnstock is not available. Please install it with: pip install vnstock"},
+            content=_UNAVAILABLE,
         )
 
     try:
@@ -115,7 +113,7 @@ async def get_market_data(group: Optional[str] = None):
 async def get_symbols():
     """Get all available stock symbols."""
     if not VNSTOCK_AVAILABLE:
-        return JSONResponse(status_code=503, content={"error": "vnstock is not available"})
+        return JSONResponse(status_code=503, content=_UNAVAILABLE)
 
     try:
         listing = Listing()
@@ -130,11 +128,10 @@ async def get_symbols():
 async def get_market_indices():
     """Get market indices (VN-INDEX, HNX-INDEX, UPCOM-INDEX)."""
     if not VNSTOCK_AVAILABLE:
-        return JSONResponse(status_code=503, content={"error": "vnstock is not available"})
+        return JSONResponse(status_code=503, content=_UNAVAILABLE)
 
     try:
         from datetime import datetime, timedelta
-        from vnstock import Quote
 
         end_date = datetime.now().strftime("%Y-%m-%d")
         start_date = (datetime.now() - timedelta(days=5)).strftime("%Y-%m-%d")

@@ -10,14 +10,18 @@ from typing import Any, Dict
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from tradingagents.alpha.pipeline import run_pipeline
+from tradingagents.alpha.signals import safe_float
+from tradingagents.database.repositories import alphas as alphas_repo
+from tradingagents.services.daily_update import get_all_signals, get_status, trigger_if_needed
+
 
 router = APIRouter(prefix="/api/alpha", tags=["alpha"])
 
 @router.get("/library")
 async def alpha_library_list() -> Dict[str, Any]:
-    """Trả về toàn bộ alpha trong alpha_library.json, sort by ic_oos desc."""
-    from alpha.daily_runner import _load_alpha_library, _safe_float
-    alphas = _load_alpha_library()
+    """Trả về toàn bộ alpha trong thư viện, sort by ic_oos desc."""
+    alphas = alphas_repo.list_library()
  
     rows = []
     for a in alphas:
@@ -28,11 +32,10 @@ async def alpha_library_list() -> Dict[str, Any]:
             "id":          str(a.get("id", "")),
             "description": description,
             "formula":     str(a.get("formula", "")),
-            "ic_oos":      _safe_float(a.get("ic_oos")),
-            "sharpe_oos":  _safe_float(a.get("sharpe_oos")),
-            "return_oos":  _safe_float(a.get("return_oos")),
+            "ic_oos":      safe_float(a.get("ic_oos")),
+            "sharpe_oos":  safe_float(a.get("sharpe_oos")),
+            "return_oos":  safe_float(a.get("return_oos")),
             "hypothesis":  str(a.get("hypothesis", "")),
-            "source":      str(a.get("source", "")),
         })
  
     rows.sort(key=lambda x: (x["ic_oos"] or 0), reverse=True)
@@ -43,28 +46,24 @@ async def alpha_library_list() -> Dict[str, Any]:
 
 @router.delete("/library/{alpha_id}")
 async def alpha_library_delete(alpha_id: str) -> Dict[str, Any]:
-    """Xóa alpha khỏi alpha_library.json theo id."""
-    from alpha.daily_runner import _load_alpha_library, ALPHA_LIBRARY_PATH
-    import json
-    alphas = _load_alpha_library()
-    original_len = len(alphas)
-    alphas = [a for a in alphas if str(a.get("id", "")) != alpha_id]
-    if len(alphas) == original_len:
+    """Xóa alpha khỏi thư viện theo id."""
+    if not alphas_repo.delete_from_library(alpha_id):
         return JSONResponse({"error": f"Alpha '{alpha_id}' not found"}, status_code=404)
-    with open(ALPHA_LIBRARY_PATH, "w", encoding="utf-8") as f:
-        json.dump(alphas, f, ensure_ascii=False, indent=2)
-    return {"deleted": alpha_id, "remaining": len(alphas)}
+    return {"deleted": alpha_id, "remaining": len(alphas_repo.list_library())}
+
+@router.get("/status")
+def alpha_status() -> Dict[str, Any]:
+    return get_status()
+
 
 @router.post("/refresh")
 async def alpha_refresh(force: bool = Query(default=True)):
     """Trigger market data refresh và rebuild alpha signals."""
-    from alpha.manager import trigger_if_needed
     result = trigger_if_needed(force=force)
     return result 
  
 @router.get("/signals")
 async def alpha_signals_all(limit: int = Query(default=0, ge=0)):
-    from alpha.manager import get_all_signals, get_status
     signals = get_all_signals(limit=limit if limit > 0 else None)
     status  = get_status()
     rows = sorted(signals.values(), key=lambda x: (x.get("signal_today") or 0), reverse=True)
@@ -93,7 +92,7 @@ class _QueueHandler(logging.Handler):
 class _AlphaLogFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         name = record.name or ""
-        if name.startswith("alpha"):
+        if name.startswith("tradingagents.alpha"):
             return True
         msg = record.getMessage()
         return msg.startswith("[Alpha") or msg.startswith("[Run]")
@@ -118,15 +117,11 @@ async def _pipeline_sse_generator(idea: str, iterations: int):
  
     def _run():
         import asyncio as _asyncio
-        from alpha.run import run_pipeline
-        from pathlib import Path as _Path
- 
-        data_dir = str(_Path(__file__).resolve().parents[2] / "data" / "market_data")
         try:
             loop = _asyncio.new_event_loop()
             _asyncio.set_event_loop(loop)
             final = loop.run_until_complete(
-                run_pipeline(data_dir=data_dir, idea=idea, max_iterations=iterations)
+                run_pipeline(idea=idea, max_iterations=iterations)
             )
             sota = final.get("sota_alphas", []) if isinstance(final, dict) else []
             result_holder["sota"] = sota

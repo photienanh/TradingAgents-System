@@ -1,6 +1,3 @@
-"""
-app/services/progress_tracker.py
-"""
 from __future__ import annotations
 
 import datetime
@@ -8,7 +5,7 @@ import math
 from collections import deque
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.services.session_serialization import SECTION_TITLES, DEFAULT_AGENT_NAMES
+from tradingagents.services.session_serialization import SECTION_TITLES, DEFAULT_AGENT_NAMES
 
 
 # ── Analyst metadata ────────────────────────────────────────────────────────
@@ -108,7 +105,7 @@ def to_positive_int(value: Any, default: int) -> int:
 
 # ── MessageBuffer ────────────────────────────────────────────────────────────
 
-from app.services.session_serialization import _normalize_section
+from tradingagents.services.session_serialization import _normalize_section
 
 
 class MessageBuffer:

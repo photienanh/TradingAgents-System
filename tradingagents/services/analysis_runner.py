@@ -1,20 +1,19 @@
-"""
-app/services/analysis_runner.py
-Background analysis task
-"""
+"""Chạy pipeline phân tích ở nền và cập nhật tiến trình vào phiên."""
 from __future__ import annotations
 
 import asyncio
 import time
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
-from app.services.progress_tracker import (
+from tradingagents.services.progress_tracker import (
     MessageBuffer,
     ANALYST_ORDER, ANALYST_DISPLAY, REPORT_KEY,
     last_msg_tool_calls, last_msg_is_clear,
     to_positive_int, TOOL_ANALYST,
 )
+from tradingagents.services.session_manager import session_manager
+from tradingagents.workflows.trading_graph import TradingAgentsGraph
 
 logger = logging.getLogger(__name__)
 
@@ -36,22 +35,18 @@ async def run_trading_analysis(
     config: dict,
     analysts: List[str],
     alpha_signal: Optional[Dict[str, Any]],
-    session_mgr,
-    save_fn: Callable,
     trading_horizon: str = "short",
 ) -> None:
-    from tradingagents.graph.trading_graph import TradingAgentsGraph
-
     mb = MessageBuffer()
-    session_mgr.update(session_id, {
+    session_manager.update(session_id, {
         "message_buffer":   mb,
         "status":           "running",
         "cancel_requested": False,
     })
-    save_fn()
+    session_manager.save(session_id)
 
     try:
-        if session_mgr.get_field(session_id, "cancel_requested"):
+        if session_manager.get_field(session_id, "cancel_requested"):
             raise asyncio.CancelledError("Analysis cancelled before start")
 
         graph = TradingAgentsGraph(debug=True, config=config, selected_analysts=list(analysts))
@@ -75,7 +70,7 @@ async def run_trading_analysis(
         def _on_graph_progress(chunk: Dict[str, Any]) -> None:
             nonlocal last_persist, _prev_invest_cr, _prev_risk_ls
 
-            if session_mgr.get_field(session_id, "cancel_requested"):
+            if session_manager.get_field(session_id, "cancel_requested"):
                 raise asyncio.CancelledError("Analysis cancelled by user")
 
             # Tool call → mark analyst in_progress
@@ -180,7 +175,7 @@ async def run_trading_analysis(
 
             now = time.monotonic()
             if now - last_persist >= 1.0:
-                save_fn()
+                session_manager.save(session_id)
                 last_persist = now
 
         final_state, decision = await asyncio.to_thread(
@@ -219,30 +214,30 @@ async def run_trading_analysis(
             if mb.agent_status[agent] not in {"not_selected", "completed"}:
                 mb.update_agent_status(agent, "completed")
 
-        session_mgr.update(session_id, {
+        session_manager.update(session_id, {
             "status":               "completed",
             "decision":             decision,
             "alpha_signal":         alpha_signal,
             "final_state":          final_state,
         })
-        save_fn()
+        session_manager.save(session_id)
 
     except asyncio.CancelledError as e:
-        session_mgr.update(session_id, {
+        session_manager.update(session_id, {
             "status":        "cancelled",
             "error":         str(e),
             "error_details": None,
         })
-        save_fn()
+        session_manager.save(session_id)
 
-    except Exception as e:
+    except (Exception, SystemExit) as e:
         import traceback
         error_details = traceback.format_exc()
         logger.error("Lỗi phân tích %s: %s", session_id, error_details)
-        session_mgr.update(session_id, {
+        session_manager.update(session_id, {
             "status":        "error",
             "error":         str(e),
             "error_details": error_details,
         })
         mb.add_message("Error", f"Analysis failed: {str(e)}")
-        save_fn()
+        session_manager.save(session_id)

@@ -1,27 +1,23 @@
-"""
-alpha/manager.py
-
-Runtime manager used by FastAPI app and TradingAgents integration.
-"""
+"""Cập nhật giá + tín hiệu alpha mỗi ngày một lần, và cache tín hiệu cho API."""
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading
 from datetime import date, datetime
-from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from alpha.daily_runner import (
-    MARKET_DATA_DIR,
-    SIGNALS_PATH,
-    run_daily_update,
-    _safe_float,
-)
+from tradingagents.alpha.signals import compute_ticker_signal, load_alpha_definitions
+from tradingagents.database.repositories import alphas as alphas_repo
+from tradingagents.database.repositories import prices
+from tradingagents.database.repositories.app_state import get_state, set_state
+from tradingagents.datasources.market_data import refresh_market_data_daily
 
 log = logging.getLogger(__name__)
+
+DAILY_START_HOUR = int(os.getenv("ALPHAGPT_DAILY_START_HOUR") or "9")
+_LAST_RUN_KEY = "alpha_last_run_day"
 
 _STATE_LOCK = threading.Lock()
 _STATUS: Dict[str, Any] = {
@@ -31,8 +27,29 @@ _STATUS: Dict[str, Any] = {
     "last_error": None,
 }
 _SIGNALS_CACHE: Dict[str, Dict[str, Any]] = {}
-DAILY_START_HOUR = int(os.getenv("ALPHAGPT_DAILY_START_HOUR", "9"))
-_store: Any = None
+
+
+def run_daily_update(tickers: Optional[List[str]] = None, force: bool = False) -> Dict[str, Any]:
+    """Cập nhật giá rồi tính lại tín hiệu; ngày nghỉ thì giữ tín hiệu cũ."""
+    market = refresh_market_data_daily(
+        tickers=tickers,
+        daily_start_hour=DAILY_START_HOUR,
+        skip_holiday_check=force,
+        force_refresh=force,
+    )
+    if market.get("holiday_detected"):
+        log.info("[DailyUpdate] Ngày nghỉ, giữ nguyên tín hiệu cũ.")
+        return {"market": market, "n_signals": 0}
+
+    definitions = load_alpha_definitions()
+    signals = [
+        compute_ticker_signal(ticker, top_alphas=definitions)
+        for ticker in (tickers or prices.list_tickers())
+    ]
+    alphas_repo.save_signals(date.today(), signals)
+    log.info("[DailyUpdate] Hoàn thành %d/%d mã", market["completed"], market["total"])
+    return {"market": market, "n_signals": len(signals)}
+
 
 def _is_after_daily_start(now: datetime) -> bool:
     return now.hour >= DAILY_START_HOUR
@@ -40,25 +57,13 @@ def _is_after_daily_start(now: datetime) -> bool:
 
 def _load_latest_cache() -> None:
     global _SIGNALS_CACHE
-    if not SIGNALS_PATH.exists():
-        return
     try:
-        import pandas as pd
-        df = pd.read_csv(SIGNALS_PATH)
-        for _, row in df.iterrows():
-            t = str(row["ticker"]).upper()
-            _SIGNALS_CACHE[t] = {
-                "enabled":      bool(row.get("enabled", False)),
-                "ticker":       t,
-                "side":         str(row.get("side", "neutral")),
-                "signal_today": _safe_float(row.get("signal_today")),
-                "ic_oos":       _safe_float(row.get("ic_oos")),
-                "sharpe_oos":   _safe_float(row.get("sharpe_oos")),
-                "return_oos":   _safe_float(row.get("return_oos")),
-                "as_of":        str(row.get("as_of", "")),
-            }
+        _SIGNALS_CACHE = {
+            row["ticker"]: {**row, "as_of": row["as_of"].isoformat()}
+            for row in alphas_repo.latest_signals()
+        }
     except Exception as exc:
-        log.warning("[AlphaManager] Failed loading cache %s: %s", SIGNALS_PATH, exc)
+        log.warning("[AlphaManager] Không đọc được tín hiệu: %s", exc)
 
 
 def _run_daily_task(force: bool = False) -> None:
@@ -75,8 +80,7 @@ def _run_daily_task(force: bool = False) -> None:
             _STATUS["last_run_day"] = date.today().isoformat()
             _STATUS["last_run_at"]  = datetime.now().isoformat()
             _STATUS["last_result"]  = result
-        if _store:
-            _store.set_state("alpha_last_run_day", date.today().isoformat())
+        set_state(_LAST_RUN_KEY, date.today().isoformat())
     except Exception as exc:
         log.exception("[AlphaManager] Daily update failed")
         with _STATE_LOCK:
@@ -122,25 +126,11 @@ def trigger_if_needed(force: bool = False) -> Dict[str, Any]:
     return {"accepted": True, "message": "Alpha daily update started"}
 
 
-def trigger_if_needed_blocking(force: bool = False) -> Dict[str, Any]:
-    if not force:
-        skip = _check_should_skip()
-        if skip:
-            return skip
-    _run_daily_task(force=force)
-    with _STATE_LOCK:
-        err    = _STATUS.get("last_error")
-        result = _STATUS.get("last_result")
-    if err:
-        return {"accepted": False, "message": "Alpha daily update failed", "error": err}
-    return {"accepted": True, "message": "Alpha daily update finished", "result": result}
-
-
 def get_status() -> Dict[str, Any]:
     with _STATE_LOCK:
         status = dict(_STATUS)
     status["n_cached_signals"] = len(_SIGNALS_CACHE)
-    status["market_data_tickers"] = len(list(MARKET_DATA_DIR.glob("*.csv"))) if MARKET_DATA_DIR.exists() else 0
+    status["market_data_tickers"] = len(prices.list_tickers())
     return status
 
 
@@ -176,13 +166,8 @@ def get_all_signals(limit: Optional[int] = None) -> Dict[str, Dict[str, Any]]:
     return {k: v for k, v in items}
 
 
-def init_alpha_manager(store: Any = None) -> Dict[str, Any]:
-    global _store
-    _store = store
-    if _store:
-        last_run_day = _store.get_state("alpha_last_run_day")
-        if last_run_day:
-            with _STATE_LOCK:
-                _STATUS["last_run_day"] = last_run_day
+def init_alpha_manager() -> Dict[str, Any]:
+    with _STATE_LOCK:
+        _STATUS["last_run_day"] = get_state(_LAST_RUN_KEY)
     _load_latest_cache()
     return get_status()
