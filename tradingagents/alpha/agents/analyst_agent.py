@@ -1,14 +1,12 @@
-# agents/analyst_agent.py
-
 import json
 import logging
 import numpy as np
 from typing import Any, Dict
 from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
-from alpha.state import State
-from alpha.prompts.analyst_prompts import ANALYST_SYSTEM_PROMPT, ANALYST_PROMPT
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.state import State
+from tradingagents.alpha.prompts.analyst_prompts import ANALYST_SYSTEM_PROMPT, ANALYST_PROMPT
+from tradingagents.alpha.config import DEFAULT_CONFIG
+from tradingagents.llm.providers import build_llm
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +31,7 @@ def _classify_eval_error(err: str) -> str:
 
 
 async def analyst_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+    llm = build_llm(temperature=0.3)
 
     seed_map = {a.get("id"): a for a in (state.seed_alphas or [])}
 

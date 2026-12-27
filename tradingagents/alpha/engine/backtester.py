@@ -1,5 +1,4 @@
 """
-backtester.py
 Cross-sectional IC evaluation và portfolio metrics.
 
 Quá trình tính return:
@@ -30,9 +29,9 @@ from copy import deepcopy
 from typing import Dict, Any
 import logging
 
-from alpha import alpha_operators as op
-from alpha.validators import validate_formula
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.engine import operators as op
+from tradingagents.alpha.engine.validators import validate_formula
+from tradingagents.alpha.config import DEFAULT_CONFIG
 
 log = logging.getLogger(__name__)
 

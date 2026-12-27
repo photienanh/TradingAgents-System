@@ -1,5 +1,4 @@
 """
-alpha_operators.py
 Tất cả operators cho alpha fomulas.
 Tên hàm được dùng trực tiếp trong exec() của evaluator.
 """
@@ -178,8 +177,8 @@ def rank_ts(series: pd.Series, window: Optional[int] = None) -> pd.Series:
     return series.expanding().rank(pct=True)
 
 def cs_rank(series: pd.Series) -> pd.Series:
-    """Cross-sectional rank tại mỗi thời điểm (rank trong window hiện tại)."""
-    return series.rank(pct=True)
+    """Alias của rank(): percentile trong lịch sử tới thời điểm hiện tại (pipeline chạy per-ticker)."""
+    return rank(series)
 
 def zscore_scale(series: pd.Series, window: Optional[int] = None) -> pd.Series:
     if window:
@@ -191,8 +190,8 @@ def zscore_scale(series: pd.Series, window: Optional[int] = None) -> pd.Series:
     return (series - mu) / (std + 1e-9)
 
 def winsorize_scale(series: pd.Series, limits: float = 0.05) -> pd.Series:
-    lo = series.quantile(limits)
-    hi = series.quantile(1 - limits)
+    lo = series.expanding().quantile(limits)
+    hi = series.expanding().quantile(1 - limits)
     clipped = series.clip(lower=lo, upper=hi)
     return 2 * (clipped - lo) / (hi - lo + 1e-9) - 1
 
@@ -211,10 +210,9 @@ def cwise_min(s1: pd.Series, s2) -> pd.Series:
 
 def scale(series: pd.Series, a: float = 1.0) -> pd.Series:
     """
-    Rescale sao cho sum(abs(x)) = a.
-    Theo Kakushadze: dollar-neutral rescaling.
+    Rescale theo sum(abs(x)) của lịch sử tới thời điểm hiện tại, không dùng dữ liệu tương lai.
     """
-    total = series.abs().sum()
+    total = series.abs().expanding().sum()
     return series * (a / (total + 1e-9))
 
 def signed_power(series: pd.Series, exp: float) -> pd.Series:
@@ -223,10 +221,10 @@ def signed_power(series: pd.Series, exp: float) -> pd.Series:
 
 def indneutralize(series: pd.Series, groups: pd.Series) -> pd.Series:
     """
-    Demean within each industry group.
+    Demean within each industry group, chỉ dùng dữ liệu tới thời điểm hiện tại.
     groups: pd.Series với cùng index là industry labels.
     """
-    return series - series.groupby(groups).transform("mean")
+    return series - series.groupby(groups).transform(lambda s: s.expanding().mean())
 
 
 # ── Group-wise ────────────────────────────────────────────────────────

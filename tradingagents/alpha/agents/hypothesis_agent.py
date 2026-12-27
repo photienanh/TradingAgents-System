@@ -1,20 +1,18 @@
-# agents/hypothesis_agent.py
-
 import json
 import logging
 import os
 from typing import Any, Dict
 from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
-from alpha.state import State
-from alpha.prompts.hypothesis_prompts import (
+from tradingagents.alpha.state import State
+from tradingagents.alpha.prompts.hypothesis_prompts import (
     HYPOTHESIS_SYSTEM_PROMPT,
     HYPOTHESIS_INITIAL_PROMPT,
     HYPOTHESIS_ITERATION_PROMPT,
     HYPOTHESIS_OUTPUT_FORMAT,
 )
-from alpha.knowledge.retriever import retrieve_similar_alphas
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.knowledge.retriever import retrieve_similar_alphas
+from tradingagents.alpha.config import DEFAULT_CONFIG
+from tradingagents.llm.providers import build_llm
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +34,7 @@ async def hypothesis_agent(state: State, config: RunnableConfig) -> Dict[str, An
     Vòng 1: generate từ trading_idea + RAG examples.
     Vòng N: refine dựa trên analyst_feedback + RAG examples.
     """
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.3)
+    llm = build_llm(temperature=0.3)
     is_first = not state.hypothesis_history
 
     # RAG: retrieve similar alphas

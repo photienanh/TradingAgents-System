@@ -1,5 +1,3 @@
-# prompts/analyst_prompts.py
-
 ANALYST_SYSTEM_PROMPT = """Bạn là Analyst — chuyên gia phân tích kết quả alpha và đưa ra insights.
 
 Ba metrics chính cần phân tích (theo paper Section 2.3):

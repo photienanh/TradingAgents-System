@@ -1,9 +1,9 @@
 """
-validators.py
 Kiểm tra và normalize alpha formula trước khi exec.
 """
+import ast
 import re
-from typing import Tuple, Set
+from typing import Optional, Set, Tuple
 
 VALID_FIELDS: Set[str] = {
     "open", "high", "low", "close", "volume",
@@ -45,6 +45,39 @@ _FORBIDDEN_KEYWORDS = re.compile(
 )
 
 
+# Tham số thứ hai là số phiên lùi về quá khứ; giá trị âm sẽ lấy dữ liệu tương lai.
+_LAG_OPERATORS: Set[str] = {"shift", "delay", "ts_delta", "delta", "ts_delta_ratio"}
+
+
+def _find_lookahead(formula: str) -> Optional[str]:
+    """Trả về lý do nếu formula có thể đọc dữ liệu tương lai, None nếu an toàn."""
+    try:
+        tree = ast.parse(formula.strip())
+    except SyntaxError as exc:
+        return f"sai cú pháp: {exc.msg}"
+
+    for node in ast.walk(tree):
+        # Method pandas như df['x'].shift(-1) hay .iloc bỏ qua được mọi kiểm tra bên dưới.
+        if isinstance(node, ast.Attribute) and not (
+            isinstance(node.value, ast.Name) and node.value.id == "np"
+        ):
+            return f"không được gọi method/thuộc tính '.{node.attr}', hãy dùng operator"
+        # Chỉ cho phép df['field'], không cho cắt/đảo chuỗi như [::-1].
+        if isinstance(node, ast.Subscript) and not (
+            isinstance(node.value, ast.Name) and node.value.id == "df"
+            and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str)
+        ):
+            return "chỉ được dùng [] ở dạng df['field']"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _LAG_OPERATORS:
+            period = node.args[1] if len(node.args) > 1 else next(
+                (kw.value for kw in node.keywords if kw.arg == "period"), None
+            )
+            value = getattr(period, "value", None) if isinstance(period, ast.Constant) else None
+            if type(value) is not int or value < 1:
+                return f"period của {node.func.id}() phải là số nguyên dương (không dùng dữ liệu tương lai)"
+    return None
+
+
 def validate_formula(formula: str) -> Tuple[bool, str]:
     """
     Kiểm tra formula trước khi exec.
@@ -78,6 +111,10 @@ def validate_formula(formula: str) -> Tuple[bool, str]:
             continue
         if fn not in VALID_OPERATORS:
             return False, f"operator không hợp lệ: '{fn}'"
+
+    lookahead = _find_lookahead(formula)
+    if lookahead:
+        return False, lookahead
 
     return True, ""
 

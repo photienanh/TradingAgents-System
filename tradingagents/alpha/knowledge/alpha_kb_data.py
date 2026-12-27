@@ -1,5 +1,4 @@
 """
-alpha_kb_data.py
 Danh sách alphas từ Kakushadze (2016) "101 Formulaic Alphas".
 """
 

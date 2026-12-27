@@ -1,5 +1,4 @@
 """
-config.py
 Tập trung tất cả hyperparameters và thresholds của pipeline.
 """
 from dataclasses import dataclass

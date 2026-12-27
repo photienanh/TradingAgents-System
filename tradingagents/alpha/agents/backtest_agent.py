@@ -1,14 +1,12 @@
-# agents/backtest_agent.py
-
 import logging
 import numpy as np
 import pandas as pd
 from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
-from alpha.state import State
-from alpha.backtester import eval_alpha
-from alpha.validators import normalize_formula
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.state import DATA_STORE, State
+from tradingagents.alpha.engine.backtester import eval_alpha
+from tradingagents.alpha.engine.validators import normalize_formula
+from tradingagents.alpha.config import DEFAULT_CONFIG
 
 log = logging.getLogger(__name__)
 
@@ -80,7 +78,6 @@ def _select_sota(evaluated: List[Dict]) -> List[Dict]:
 
 async def backtest_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
     """Full cross-sectional evaluation trên candidate pool."""
-    from alpha.graph import DATA_STORE
 
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     data = DATA_STORE.get(thread_id)
@@ -88,7 +85,7 @@ async def backtest_agent(state: State, config: RunnableConfig) -> Dict[str, Any]
         log.warning("[Backtest] No data in DATA_STORE, skipping")
         return {"evaluated_alphas": state.candidate_alphas, "sota_alphas": []}
 
-    _, df_by_ticker, forward_return = data
+    df_by_ticker, forward_return = data
 
     evaluated_alphas = []
     for alpha in state.candidate_alphas:

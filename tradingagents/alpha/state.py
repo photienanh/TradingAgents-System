@@ -1,6 +1,8 @@
-# state.py
 from dataclasses import dataclass, field
-from typing import List, Dict, Any
+from typing import Any, Dict, List, Tuple
+
+# DATA_STORE[thread_id] = (df_by_ticker, forward_return); để ngoài State vì quá lớn
+DATA_STORE: Dict[str, Tuple] = {}
 
 
 @dataclass

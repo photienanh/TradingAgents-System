@@ -1,21 +1,19 @@
-# agents/alpha_generator_agent.py
-
 import json
 import logging
 import random
 from typing import Any, Dict, List
 from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
-from alpha.state import State
-from alpha.prompts.alpha_prompts import (
+from tradingagents.alpha.state import State
+from tradingagents.alpha.prompts.alpha_prompts import (
     ALPHA_SYSTEM_PROMPT,
     ALPHA_INITIAL_PROMPT,
     ALPHA_ITERATION_PROMPT,
     OPERATOR_SIGNATURES,
     DATA_FIELDS_BLOCK,
 )
-from alpha.knowledge.retriever import retrieve_similar_alphas, load_alpha_kb
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.knowledge.retriever import retrieve_similar_alphas, load_alpha_kb
+from tradingagents.alpha.config import DEFAULT_CONFIG
+from tradingagents.llm.providers import build_llm
 
 log = logging.getLogger(__name__)
 NUM_FACTORS_INITIAL    = 5
@@ -53,7 +51,7 @@ def _format_rag_examples(alphas: list) -> str:
 
 async def alpha_generator_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
     """Generate seed alphas từ hypothesis — output là formula strings."""
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.5)
+    llm = build_llm(temperature=0.5)
     is_first = not state.alpha_history
 
     # RAG: retrieve examples liên quan đến hypothesis

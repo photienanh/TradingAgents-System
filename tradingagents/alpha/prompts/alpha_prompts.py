@@ -1,7 +1,8 @@
-# prompts/alpha_prompts.py
-
 OPERATOR_SIGNATURES = """
 ## Operators có sẵn (alpha_operators.py) — dùng đúng tên hàm, đúng số args
+
+period và w luôn là số nguyên dương viết trực tiếp. TUYỆT ĐỐI không dùng số âm (vd: shift(s, -1)) vì đó là dữ liệu tương lai.
+Không gọi method pandas (vd: df['close'].shift(1)), chỉ dùng các operator dưới đây.
 
 ### Time-series
 shift(s, period)              delay(s, period)
@@ -24,7 +25,7 @@ ts_product(s, w)              product(s, w)
 rank(s)       # TIME-SERIES percentile (expanding) — KHÔNG phải cross-sectional
 rank_ts(s)    # alias rõ ràng hơn cho time-series rank
 rank_ts(s, w) # rolling time-series rank trong window w ngày
-cs_rank(s)    # cross-sectional rank tại thời điểm hiện tại (single-point)
+cs_rank(s)    # alias của rank(s)
 scale(s, a=1.0)   signed_power(s, exp)
 zscore_scale(s)   winsorize_scale(s)
 normed_rank(s)    cwise_max(s1, s2)    cwise_min(s1, s2)

@@ -1,5 +1,4 @@
 """
-gp_search.py
 """
 import re
 import random
@@ -10,9 +9,9 @@ from typing import Callable, Dict, Any, List, Set, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from alpha.validators import validate_formula, normalize_formula
-from alpha.backtester import compute_ic
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.engine.validators import validate_formula, normalize_formula
+from tradingagents.alpha.engine.backtester import compute_ic
+from tradingagents.alpha.config import DEFAULT_CONFIG
 
 log = logging.getLogger(__name__)
 
@@ -150,7 +149,7 @@ def _compute_cs_fitness(
     Tính cross-sectional IC trên sampled universe.
     Trả về mean_ic (float), NaN nếu không tính được.
     """
-    from alpha import alpha_operators as op_module
+    from tradingagents.alpha.engine import operators as op_module
 
     def _exec_ticker(formula, df_t):
         import numpy as np
@@ -226,7 +225,8 @@ def enhance_alpha(
         formula = seed.get("formula", "")
         if not formula:
             continue
-        ic_is = _compute_cs_fitness(formula, df_by_ticker, forward_return)
+        is_valid, _ = validate_formula(formula)
+        ic_is = _compute_cs_fitness(formula, df_by_ticker, forward_return) if is_valid else float("nan")
         ic_val = round(float(ic_is), 6) if (ic_is == ic_is) else 0.0
         entry = deepcopy(seed)
         entry["ic_is"] = ic_val

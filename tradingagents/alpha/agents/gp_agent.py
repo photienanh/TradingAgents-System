@@ -1,24 +1,21 @@
-# agents/gp_agent.py
-
 import logging
 from typing import Any, Dict
 from langchain_core.runnables import RunnableConfig
-from alpha.state import State
-from alpha.gp_search import enhance_alpha
-from alpha.config import DEFAULT_CONFIG
+from tradingagents.alpha.state import DATA_STORE, State
+from tradingagents.alpha.engine.gp_search import enhance_alpha
+from tradingagents.alpha.config import DEFAULT_CONFIG
 
 log = logging.getLogger(__name__)
 
 
 async def gp_agent(state: State, config: RunnableConfig) -> Dict[str, Any]:
-    from alpha.graph import DATA_STORE
     thread_id = config.get("configurable", {}).get("thread_id", "default")
     data = DATA_STORE.get(thread_id)
     if data is None:
         log.warning("[GP] No data in DATA_STORE, returning seeds as candidates")
         return {"candidate_alphas": state.seed_alphas}
 
-    _, df_by_ticker, forward_return = data
+    df_by_ticker, forward_return = data
 
     if not df_by_ticker:
         return {"candidate_alphas": state.seed_alphas}
